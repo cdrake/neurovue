@@ -415,6 +415,8 @@ interface NiiVueLike {
   rulerTickWidth?: number
   rulerTickLength?: number
   rulerTickGap?: number
+  rulerLabelStyle?: 'boxed' | 'along'
+  rulerFontSize?: number
   annotationStyle?: AnnotationStyle
   readonly annotations?: readonly { id: string; group: string }[]
   removeAnnotation?(id: string): void
@@ -1382,12 +1384,14 @@ export function NiivueStage({
     if (!nv) return
     // Overlapping shapes stay separate, as drawn.
     nv.annotationMergedGroups = []
-    // NeuroVue's ruler look: hairline ticks every mm, sized in CSS px.
+    // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
     // shortcut: dpr read here, not on display change; re-applies on the next tool or load change.
     const dpr = window.devicePixelRatio || 1
     nv.rulerTickWidth = 1
     nv.rulerTickLength = 6 * dpr
     nv.rulerTickGap = 0
+    nv.rulerLabelStyle = 'along'
+    nv.rulerFontSize = 22
     if (isShapesActive) {
       const rgb = [
         DRAW_LABEL_COLORMAP.R[penValue],
