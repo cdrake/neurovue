@@ -1,4 +1,5 @@
-import type { UIKitOverlayFrame, UIKitOverlayRenderer } from '@niivue/niivue'
+import type { OverlayFrame, OverlayRenderer } from '@niivue/niivue'
+import { UIKitControls, type UIKitFont, type UIKitHost } from '@niivue/uikit'
 import {
   type ButtonSpec,
   type ButtonStyle,
@@ -9,13 +10,10 @@ import {
   type ToolLook,
   type ToolPaletteStyle,
   UIKitButtonOverlay,
-  UIKitControls,
-  type UIKitFont,
-  type UIKitHost,
   UIKitSegmentedOverlay,
   UIKitSliderOverlay,
   UIKitToolPaletteOverlay,
-} from '@niivue/uikit'
+} from '@niivue/uikit/controls'
 import { provideStageControls } from './stageControlSurface'
 
 type RGBA = readonly [number, number, number, number]
@@ -245,7 +243,7 @@ export interface StageControlsActions {
  * Layout is in CSS pixels from the canvas edges and is redone when the state
  * or the canvas size changes.
  */
-export class StageControls implements UIKitOverlayRenderer {
+export class StageControls implements OverlayRenderer {
   private readonly controls = new UIKitControls()
   private readonly buttons: UIKitButtonOverlay
   private readonly segmenteds: UIKitSegmentedOverlay
@@ -293,7 +291,7 @@ export class StageControls implements UIKitOverlayRenderer {
    */
   attach(
     host: UIKitHost,
-    register: (renderer: UIKitOverlayRenderer) => () => void,
+    register: (renderer: OverlayRenderer) => () => void,
   ): () => void {
     this.host = host
     const unregister = register(this)
@@ -345,7 +343,7 @@ export class StageControls implements UIKitOverlayRenderer {
     )
   }
 
-  drawOverlay(frame: UIKitOverlayFrame): void {
+  drawOverlay(frame: OverlayFrame): void {
     const state = this.state
     if (!state) return
     const width = frame.bounds.width / frame.dpr
@@ -366,7 +364,7 @@ export class StageControls implements UIKitOverlayRenderer {
     state: StageControlsState,
     width: number,
     height: number,
-    frame: UIKitOverlayFrame,
+    frame: OverlayFrame,
   ): void {
     const buttons: ButtonSpec[] = []
     const segmenteds: SegmentedSpec[] = []

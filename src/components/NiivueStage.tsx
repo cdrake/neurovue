@@ -3,16 +3,16 @@ import {
   type ColorMap,
   type NiiVueLocation,
   type NVImage,
+  type OverlayRenderer,
   type SerializeOptions,
   subVolumeBox,
-  type UIKitOverlayRenderer,
 } from '@niivue/niivue'
-import type { ControlValue } from '@niivue/nv-mcp/browser'
 import {
   UIKitDrawingSlices,
   type UIKitDrawingSource,
-  UIKitMagnifierOverlay,
-} from '@niivue/uikit'
+} from '@niivue/niivue/uikit'
+import type { ControlValue } from '@niivue/nv-mcp/browser'
+import { UIKitMagnifierOverlay } from '@niivue/uikit'
 import {
   type JSX,
   type PointerEvent as ReactPointerEvent,
@@ -75,7 +75,7 @@ import {
   PLANES as SLICE_PLANES,
   sliceIndexAt,
 } from '../domain/svgExport'
-import { AnnotationLayer, loadUIKitFont } from '../domain/uikitLayer'
+import { loadUIKitFont } from '../domain/uikitLayer'
 import { isEditableTarget } from './ControlsHelp'
 import { StageControlsMirror } from './StageControlsMirror'
 
@@ -403,17 +403,15 @@ interface NiiVueLike {
       event: CustomEvent<{ property: string; value: unknown }>,
     ) => void,
   ): void
-  // Vector annotations (the measure tool). Shapes are drawn by our uikit
-  // overlay from annotationScreenShapes, with isAnnotationDrawn off.
+  // Vector annotations (the measure tool), drawn by core.
   annotationIsEnabled?: boolean
   annotationTool?: string
-  isAnnotationDrawn?: boolean
   readonly annotationScreenShapes?: readonly AnnotationScreenShape[]
   clearAnnotations?(): void
   // Measurements and shapes are kept apart by group, so each clears alone.
   annotationActiveGroup?: string
   annotationActiveLabel?: number
-  annotationMergesOverlaps?: boolean
+  annotationMergedGroups?: string[] | null
   annotationStyle?: AnnotationStyle
   readonly annotations?: readonly { id: string; group: string }[]
   removeAnnotation?(id: string): void
@@ -424,7 +422,7 @@ interface NiiVueLike {
   loadAnnotationsJSON?(json: string): void
   annotationsToSVG?(sliceType: number, slicePositionMm: number): string | null
   // Returns the unregister function.
-  registerOverlayRenderer?(renderer: UIKitOverlayRenderer): () => void
+  registerOverlayRenderer?(renderer: OverlayRenderer): () => void
   // Raster drawing (the draw tool). Pen value 0 erases.
   drawIsEnabled?: boolean
   drawPenValue?: number
@@ -969,8 +967,6 @@ export function NiivueStage({
       | ((event: CustomEvent<{ property: string; value: unknown }>) => void)
       | null = null
     let drawingSlices: UIKitDrawingSlices | null = null
-    let annotationLayer: AnnotationLayer | null = null
-    let unregisterAnnotationLayer: (() => void) | null = null
     let detachPointLabels: (() => void) | null = null
     let stageControls: StageControls | null = null
     let detachStageControls: (() => void) | null = null
@@ -978,8 +974,8 @@ export function NiivueStage({
     let unregisterMagnifier: (() => void) | null = null
     let detachMagnifier: (() => void) | null = null
 
-    // Draw annotations with uikit once its font is in. Core's own annotation
-    // draw stays on until then, and stays as the fallback if the font fails.
+    // Core draws annotations; the uikit font gates the lens, point labels and
+    // stage controls.
     function attachAnnotationLayer(nv: NiiVueLike): void {
       const register = nv.registerOverlayRenderer
       if (!register) {
@@ -989,12 +985,6 @@ export function NiivueStage({
       loadUIKitFont()
         .then((font) => {
           if (cancelled || nvRef.current !== nv) return
-          annotationLayer = new AnnotationLayer(
-            font,
-            () => nv.annotationScreenShapes ?? [],
-          )
-          unregisterAnnotationLayer = register.call(nv, annotationLayer)
-          nv.isAnnotationDrawn = false
           setMeasureUnavailable(null)
           detachPointLabels = attachPointLabels(nv, font)
           const clientToCanvas = nv.clientToCanvas
@@ -1225,8 +1215,6 @@ export function NiivueStage({
     return () => {
       cancelled = true
       // Release the overlay's GPU resources before the instance goes.
-      unregisterAnnotationLayer?.()
-      annotationLayer?.destroy()
       detachPointLabels?.()
       detachStageControls?.()
       stageControls?.destroy()
@@ -1390,7 +1378,7 @@ export function NiivueStage({
     const nv = nvRef.current
     if (!nv) return
     // Overlapping shapes stay separate, as drawn.
-    nv.annotationMergesOverlaps = false
+    nv.annotationMergedGroups = []
     if (isShapesActive) {
       const rgb = [
         DRAW_LABEL_COLORMAP.R[penValue],

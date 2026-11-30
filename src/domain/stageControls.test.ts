@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { UIKitOverlayFrame } from '@niivue/niivue'
+import type { OverlayFrame } from '@niivue/niivue'
 import type { StageControlsState } from './stageControls'
 
 // A phone: coarse pointer, so 44 px controls.
@@ -164,7 +164,7 @@ test.each([
   controls.drawOverlay({
     bounds: { width: 375, height: 700 },
     dpr: 1,
-  } as UIKitOverlayFrame)
+  } as OverlayFrame)
   const placed = overlays.flatMap((o) =>
     o.ids.map((id) => {
       const box = o.getLayout(id) as Spec & { width: number }
@@ -208,13 +208,13 @@ test('the tools fold away, and the slice slider gives way to them', () => {
   controls.update(state, {} as never)
   // A landscape phone's short pane.
   const frame = { bounds: { width: 375, height: 300 }, dpr: 1 }
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   expect(buttons.ids).toContain('draw')
   expect(sliders.ids).not.toContain('slice')
 
   const toggle = buttons.specs.get('tools') as unknown as { onClick(): void }
   toggle.onClick()
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   expect(buttons.ids).toEqual(['tools'])
   expect(sliders.ids).toEqual(['slice'])
 })
@@ -268,11 +268,11 @@ test("a short pane's Hide folds only the palette, leaving the tool row", () => {
   const { controls, buttons, palette, tap } = drawingStage()
   // A landscape phone's short pane: the palette covers the tool row.
   const frame = { bounds: { width: 375, height: 300 }, dpr: 1 }
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   const tray = palette.getLayout()
   expect((tray?.y ?? 0) + (tray?.height ?? 0)).toBeLessThanOrEqual(300)
   tap('action', 'hide')
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   expect(palette.isShown).toBe(false)
   expect(buttons.ids).toEqual(
     expect.arrayContaining(['draw', 'save-mask', 'send']),
@@ -280,7 +280,7 @@ test("a short pane's Hide folds only the palette, leaving the tool row", () => {
   // Tools brings the palette back.
   const toggle = buttons.specs.get('tools') as unknown as { onClick(): void }
   toggle.onClick()
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   expect(palette.isShown).toBe(true)
   expect(buttons.ids).toContain('draw')
 })
@@ -288,9 +288,9 @@ test("a short pane's Hide folds only the palette, leaving the tool row", () => {
 test('a tall pane keeps Hide folding everything', () => {
   const { controls, buttons, palette, tap } = drawingStage()
   const frame = { bounds: { width: 375, height: 700 }, dpr: 1 }
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   tap('action', 'hide')
-  controls.drawOverlay(frame as UIKitOverlayFrame)
+  controls.drawOverlay(frame as OverlayFrame)
   expect(palette.isShown).toBe(false)
   expect(buttons.ids).toEqual(['tools'])
 })
@@ -301,7 +301,7 @@ test('a palette pick lets go of the arrow keys', () => {
   controls.drawOverlay({
     bounds: { width: 375, height: 700 },
     dpr: 1,
-  } as UIKitOverlayFrame)
+  } as OverlayFrame)
   tap('tool', 'wand')
   expect(picked).toEqual(['wand'])
   expect(palette.keyDown({ key: 'ArrowRight' })).toBe(false)

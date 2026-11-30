@@ -7,10 +7,10 @@ import {
   chunkExplodeEnabled,
   type FocusBox,
   type NVImage,
+  type OverlayFrame,
   projectMMToCanvas,
   SLICE_TYPE,
   type SliceTile,
-  type UIKitOverlayFrame,
 } from '@niivue/niivue'
 import { buildRect, type RectData, UIKitRectOverlay } from '@niivue/uikit'
 
@@ -256,7 +256,7 @@ export class BoxEditor {
         }
   }
 
-  drawOverlay(frame: UIKitOverlayFrame): void {
+  drawOverlay(frame: OverlayFrame): void {
     const { dpr } = frame
     const rects: RectData[] = []
     const handle = HANDLE_CSS * dpr
