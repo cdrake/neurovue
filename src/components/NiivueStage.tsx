@@ -2103,7 +2103,8 @@ export function NiivueStage({
   }
 
   // Before niivue's pointerdown reads the drag mode. A double-click or
-  // double-tap with no tool on fits the 2D views again.
+  // double-tap fits the 2D views again, unless a tool that takes taps is on
+  // (Box only takes drags).
   function handleStagePointerDown(
     event: ReactPointerEvent<HTMLDivElement>,
   ): void {
@@ -2115,11 +2116,13 @@ export function NiivueStage({
       const now = event.timeStamp
       lastPressRef.current = { t: now, x: event.clientX, y: event.clientY }
       if (
-        !toolMode &&
+        (!toolMode || toolMode === 'box') &&
         last &&
-        now - last.t < DOUBLE_PRESS_MS &&
+        now - last.t < DOUBLE_TAP_MS &&
         Math.hypot(event.clientX - last.x, event.clientY - last.y) <
-          DOUBLE_PRESS_PX
+          (event.pointerType === 'touch'
+            ? DOUBLE_TAP_TOUCH_PX
+            : DOUBLE_PRESS_PX)
       ) {
         lastPressRef.current = null
         nv.pan2Dxyzmm = Float32Array.from(FIT_2D)
@@ -2855,8 +2858,9 @@ function writeTipShows(id: TipId, shows: number): void {
   }
 }
 
-const DOUBLE_PRESS_MS = 350
 const DOUBLE_PRESS_PX = 12
+// A fingertip lands well off its first spot; about a 44 pt target.
+const DOUBLE_TAP_TOUCH_PX = 40
 
 function setPrimaryDragMode(nv: NiiVueLike, isModified: boolean): void {
   const mode = primaryDragMode2D(nv.pan2Dxyzmm?.[3] ?? 1, isModified)
