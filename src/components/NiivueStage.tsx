@@ -1,18 +1,17 @@
 import {
-  type AnnotationScreenShape,
   type ColorMap,
   type NiiVueLocation,
   type NVImage,
+  type OverlayRenderer,
   type SerializeOptions,
   subVolumeBox,
-  type UIKitOverlayRenderer,
 } from '@niivue/niivue'
-import type { ControlValue } from '@niivue/nv-mcp/browser'
 import {
   UIKitDrawingSlices,
   type UIKitDrawingSource,
-  UIKitMagnifierOverlay,
-} from '@niivue/uikit'
+} from '@niivue/niivue/uikit'
+import type { ControlValue } from '@niivue/nv-mcp/browser'
+import { UIKitMagnifierOverlay } from '@niivue/uikit'
 import {
   type JSX,
   type PointerEvent as ReactPointerEvent,
@@ -77,7 +76,7 @@ import {
   PLANES as SLICE_PLANES,
   sliceIndexAt,
 } from '../domain/svgExport'
-import { AnnotationLayer, loadUIKitFont } from '../domain/uikitLayer'
+import { loadUIKitFont } from '../domain/uikitLayer'
 import { isEditableTarget } from './ControlsHelp'
 import { StageControlsMirror } from './StageControlsMirror'
 
@@ -405,17 +404,19 @@ interface NiiVueLike {
       event: CustomEvent<{ property: string; value: unknown }>,
     ) => void,
   ): void
-  // Vector annotations (the measure tool). Shapes are drawn by our uikit
-  // overlay from annotationScreenShapes, with isAnnotationDrawn off.
+  // Vector annotations (the measure tool), drawn by core.
   annotationIsEnabled?: boolean
   annotationTool?: string
-  isAnnotationDrawn?: boolean
-  readonly annotationScreenShapes?: readonly AnnotationScreenShape[]
   clearAnnotations?(): void
   // Measurements and shapes are kept apart by group, so each clears alone.
   annotationActiveGroup?: string
   annotationActiveLabel?: number
-  annotationMergesOverlaps?: boolean
+  annotationMergedGroups?: string[] | null
+  rulerTickWidth?: number
+  rulerTickLength?: number
+  rulerTickGap?: number
+  rulerLabelStyle?: 'boxed' | 'along'
+  rulerFontSize?: number
   annotationStyle?: AnnotationStyle
   readonly annotations?: readonly { id: string; group: string }[]
   removeAnnotation?(id: string): void
@@ -426,7 +427,7 @@ interface NiiVueLike {
   loadAnnotationsJSON?(json: string): void
   annotationsToSVG?(sliceType: number, slicePositionMm: number): string | null
   // Returns the unregister function.
-  registerOverlayRenderer?(renderer: UIKitOverlayRenderer): () => void
+  registerOverlayRenderer?(renderer: OverlayRenderer): () => void
   // Raster drawing (the draw tool). Pen value 0 erases.
   drawIsEnabled?: boolean
   drawPenValue?: number
@@ -627,7 +628,8 @@ const MEASURE_TOOLS = [
 ] as const
 // NiiVue's default annotation look, kept for measurements.
 const MEASURE_STYLE: AnnotationStyle = {
-  fillColor: [1, 0, 0, 0.3],
+  // Outline only, as uikit drew annotations before core took over.
+  fillColor: [1, 0, 0, 0],
   strokeColor: [1, 0, 0, 1],
   strokeWidth: 2,
 }
@@ -896,10 +898,6 @@ export function NiivueStage({
   blockSelectionRef.current = blockSelection
   const onBlockViewRef = useRef(onBlockView)
   onBlockViewRef.current = onBlockView
-  // Null once the uikit overlay is drawing; otherwise why measuring is off.
-  const [measureUnavailable, setMeasureUnavailable] = useState<string | null>(
-    'Loading measure tool.',
-  )
   // Draw tool: a pen (or eraser) on 2D slices, painting a label map over the
   // base volume. Like measuring, off by default so a tap moves the crosshair.
   const [drawTool, setDrawTool] = useState<DrawToolId>('pen')
@@ -976,8 +974,6 @@ export function NiivueStage({
       | ((event: CustomEvent<{ property: string; value: unknown }>) => void)
       | null = null
     let drawingSlices: UIKitDrawingSlices | null = null
-    let annotationLayer: AnnotationLayer | null = null
-    let unregisterAnnotationLayer: (() => void) | null = null
     let detachPointLabels: (() => void) | null = null
     let stageControls: StageControls | null = null
     let detachStageControls: (() => void) | null = null
@@ -985,24 +981,13 @@ export function NiivueStage({
     let unregisterMagnifier: (() => void) | null = null
     let detachMagnifier: (() => void) | null = null
 
-    // Draw annotations with uikit once its font is in. Core's own annotation
-    // draw stays on until then, and stays as the fallback if the font fails.
-    function attachAnnotationLayer(nv: NiiVueLike): void {
+    // The lens, point labels and stage controls wait for the uikit font.
+    function attachUIKitOverlays(nv: NiiVueLike): void {
       const register = nv.registerOverlayRenderer
-      if (!register) {
-        setMeasureUnavailable('This NiiVue build has no overlay hook.')
-        return
-      }
+      if (!register) return
       loadUIKitFont()
         .then((font) => {
           if (cancelled || nvRef.current !== nv) return
-          annotationLayer = new AnnotationLayer(
-            font,
-            () => nv.annotationScreenShapes ?? [],
-          )
-          unregisterAnnotationLayer = register.call(nv, annotationLayer)
-          nv.isAnnotationDrawn = false
-          setMeasureUnavailable(null)
           detachPointLabels = attachPointLabels(nv, font)
           const clientToCanvas = nv.clientToCanvas
           if (clientToCanvas) {
@@ -1057,11 +1042,6 @@ export function NiivueStage({
         .catch((error: unknown) => {
           if (cancelled) return
           console.error('[neurovue] uikit font failed to load', error)
-          setMeasureUnavailable(
-            `Measure tool unavailable: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          )
         })
     }
 
@@ -1162,7 +1142,7 @@ export function NiivueStage({
           )
           drawingSlicesRef.current = drawingSlices
         }
-        attachAnnotationLayer(nv)
+        attachUIKitOverlays(nv)
         const attachedCanvas = activeCanvasFor(nv, canvas)
         canvasRef.current = attachedCanvas
         resizeNiiVue(nv, attachedCanvas, stage)
@@ -1234,8 +1214,6 @@ export function NiivueStage({
     return () => {
       cancelled = true
       // Release the overlay's GPU resources before the instance goes.
-      unregisterAnnotationLayer?.()
-      annotationLayer?.destroy()
       detachPointLabels?.()
       detachStageControls?.()
       stageControls?.destroy()
@@ -1391,15 +1369,20 @@ export function NiivueStage({
 
   // Measure and shapes: hand left-drag to a NiiVue annotation tool. 2D only,
   // since there is no slice plane to annotate in the 3D render.
-  const isAnnotationReady = !isRenderMode && measureUnavailable === null
-  const isMeasureActive = isMeasuring && isAnnotationReady
-  const isShapesActive = toolMode === 'shapes' && isAnnotationReady
+  const isMeasureActive = isMeasuring && !isRenderMode
+  // Tracked so the ruler's tick length follows a window moved between displays.
+  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1)
+  useEffect(() => {
+    const query = window.matchMedia(`(resolution: ${dpr}dppx)`)
+    const onChange = (): void => setDpr(window.devicePixelRatio || 1)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [dpr])
+  const isShapesActive = toolMode === 'shapes' && !isRenderMode
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
   useEffect(() => {
     const nv = nvRef.current
     if (!nv) return
-    // Overlapping shapes stay separate, as drawn.
-    nv.annotationMergesOverlaps = false
     if (isShapesActive) {
       const rgb = [
         DRAW_LABEL_COLORMAP.R[penValue],
@@ -1410,7 +1393,7 @@ export function NiivueStage({
       nv.annotationActiveGroup = 'shape'
       nv.annotationActiveLabel = penValue
       nv.annotationStyle = {
-        fillColor: [...rgb, 0.3],
+        fillColor: [...rgb, 0],
         strokeColor: [...rgb, 1],
         strokeWidth: 2,
       }
@@ -1428,6 +1411,22 @@ export function NiivueStage({
     penValue,
     loadedVersion,
   ])
+
+  // Once per instance and display, so an agent's later ruler settings stick.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
+  useEffect(() => {
+    const nv = nvRef.current
+    if (!nv) return
+    // Overlapping shapes stay separate, as drawn.
+    nv.annotationMergedGroups = []
+    // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
+    nv.rulerTickWidth = 1
+    nv.rulerTickLength = 6 * dpr
+    nv.rulerTickGap = 0
+    nv.rulerLabelStyle = 'along'
+    nv.rulerFontSize = 22
+    nv.drawScene()
+  }, [loadedVersion, dpr])
 
   // Draw mode, once the volumes have loaded: refinement swaps in a finer
   // volume, and a drawing must match the volume it was started on. A new
@@ -2308,14 +2307,12 @@ export function NiivueStage({
         ? null
         : {
             active: isMeasureActive,
-            enabled: measureUnavailable === null,
             tools: MEASURE_TOOLS,
             tool: measureTool,
           },
     shapes: primaryItem
       ? {
           active: isShapesActive,
-          enabled: measureUnavailable === null,
           tools: SHAPE_TOOLS,
           tool: shapeTool,
         }
