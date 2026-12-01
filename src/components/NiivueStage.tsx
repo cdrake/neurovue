@@ -51,7 +51,11 @@ import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import type { MeshLayer } from '../domain/meshes'
 import { markPaintedSlices, sliceRuns } from '../domain/paintedSlices'
-import { FIT_2D, primaryDragMode2D } from '../domain/panZoom2D'
+import {
+  FIT_2D,
+  primaryDragMode2D,
+  zoomTipShowsAfter,
+} from '../domain/panZoom2D'
 import { listenToPencil, pencilFeedback } from '../domain/pencil'
 import { attachPointLabels } from '../domain/pointLabels'
 import { gzip, pickNifti, saveFile } from '../domain/saveFile'
@@ -846,6 +850,8 @@ export function NiivueStage({
   // The magnifying lens follows the pointer only while Magnify is on.
   const [isMagnifying, setIsMagnifying] = useState(false)
   const isMagnifyingRef = useRef(false)
+  const zoomTipShowsRef = useRef<number | null>(null)
+  const [isZoomTipVisible, setIsZoomTipVisible] = useState(false)
   isMagnifyingRef.current = isMagnifying
   const magnifierRef = useRef<UIKitMagnifierOverlay | null>(null)
   // The lens's enlargement; the slider sets it, a pinch or wheel reports it.
@@ -2022,6 +2028,16 @@ export function NiivueStage({
     clearSnapSelection()
   }
 
+  // Touch zooms by pinching; the tip is for the mouse and trackpad.
+  function noteWheelForZoomTip(isZoomWheel: boolean): void {
+    if (COARSE_POINTER || (isZoomTipVisible && !isZoomWheel)) return
+    const shows = zoomTipShowsRef.current ?? readZoomTipShows()
+    const next = zoomTipShowsAfter(shows, isZoomWheel)
+    zoomTipShowsRef.current = next
+    if (next !== shows) writeZoomTipShows(next)
+    setIsZoomTipVisible(!isZoomWheel && next !== shows)
+  }
+
   function handleWheelCapture(event: ReactWheelEvent<HTMLDivElement>): void {
     // The lens zooms itself on the wheel (at the canvas, after this capture).
     if (isMagnifyingRef.current) return
@@ -2035,6 +2051,7 @@ export function NiivueStage({
     if (!isRenderMode) {
       const isZoomWheel = event.ctrlKey || event.metaKey
       setPrimaryDragMode(nv, isZoomWheel)
+      noteWheelForZoomTip(isZoomWheel)
       // niivue zooms it (see primaryDragMode2D).
       if (isZoomWheel) return
       const step = sliceWheelStep(viewMode, event.deltaY)
@@ -2484,6 +2501,15 @@ export function NiivueStage({
         stage.removeEventListener(type, onGesture)
     }
   }, [])
+  useEffect(() => {
+    if (!isZoomTipVisible) return
+    const timer = window.setTimeout(
+      () => setIsZoomTipVisible(false),
+      ZOOM_TIP_MS,
+    )
+    return () => window.clearTimeout(timer)
+  }, [isZoomTipVisible])
+
   // Every render: the controls skip a redraw when nothing they show changed.
   useEffect(() => {
     const input = stageControlsInputRef.current
@@ -2515,6 +2541,11 @@ export function NiivueStage({
         actions={stageControlsActions}
         state={stageControlsState}
       />
+      {isZoomTipVisible && !isStatusError ? (
+        <div className="nv-render-status" role="status">
+          Hold {ZOOM_MODIFIER} and scroll to zoom
+        </div>
+      ) : null}
       {isStatusError ? (
         <div className="nv-render-status is-error" role="alert">
           {status}
@@ -2802,6 +2833,26 @@ function crosshairStepForEvent(event: KeyboardEvent): VoxelStep | null {
 // one slice. Scroll down advances the through-plane voxel (wheel-down = next);
 // which anatomical direction that is depends on the volume's orientation.
 // Multiplanar/render return null (the wheel keeps its zoom / native behaviour).
+const ZOOM_TIP_KEY = 'neurovue.zoomTipShows.v1'
+const ZOOM_TIP_MS = 3000
+const ZOOM_MODIFIER = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
+
+function readZoomTipShows(): number {
+  try {
+    return Number(window.localStorage.getItem(ZOOM_TIP_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function writeZoomTipShows(shows: number): void {
+  try {
+    window.localStorage.setItem(ZOOM_TIP_KEY, String(shows))
+  } catch {
+    // localStorage may be disabled — the tip just shows again next launch.
+  }
+}
+
 const DOUBLE_PRESS_MS = 350
 const DOUBLE_PRESS_PX = 12
 
