@@ -211,6 +211,17 @@ export interface AppliedBundleView {
   stack: BundleSubvolumeStack | null
 }
 
+// Shapes saved before niivue 1.0 carry a fill that NeuroVue never drew.
+function outlineOnly(shape: unknown): unknown {
+  const { style } = shape as { style?: { fillColor?: number[] } }
+  const fill = style?.fillColor
+  if (fill?.length !== 4) return shape
+  return {
+    ...(shape as object),
+    style: { ...style, fillColor: [fill[0], fill[1], fill[2], 0] },
+  }
+}
+
 /**
  * Map a saved pane onto this session: `idFor` gives a recorded volume id's
  * loaded id, or undefined when that volume didn't load (it's then skipped).
@@ -262,7 +273,7 @@ export function applyBundleView(
   applied.atlasId = (app.layers.atlas && idFor(app.layers.atlas)) || null
   for (const [recordedId, shapes] of Object.entries(app.annotations ?? {})) {
     const id = idFor(recordedId)
-    if (id) applied.annotations[id] = shapes
+    if (id) applied.annotations[id] = shapes.map(outlineOnly)
   }
   const { azimuth, elevation, scaleMultiplier, pan2Dxyzmm } =
     document.scene ?? {}

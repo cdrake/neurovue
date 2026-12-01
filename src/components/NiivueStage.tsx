@@ -625,7 +625,8 @@ const MEASURE_TOOLS = [
 ] as const
 // NiiVue's default annotation look, kept for measurements.
 const MEASURE_STYLE: AnnotationStyle = {
-  fillColor: [1, 0, 0, 0.3],
+  // Outline only, as uikit drew annotations before core took over.
+  fillColor: [1, 0, 0, 0],
   strokeColor: [1, 0, 0, 1],
   strokeWidth: 2,
 }
@@ -1373,14 +1374,6 @@ export function NiivueStage({
   useEffect(() => {
     const nv = nvRef.current
     if (!nv) return
-    // Overlapping shapes stay separate, as drawn.
-    nv.annotationMergedGroups = []
-    // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
-    nv.rulerTickWidth = 1
-    nv.rulerTickLength = 6 * dpr
-    nv.rulerTickGap = 0
-    nv.rulerLabelStyle = 'along'
-    nv.rulerFontSize = 22
     if (isShapesActive) {
       const rgb = [
         DRAW_LABEL_COLORMAP.R[penValue],
@@ -1391,7 +1384,6 @@ export function NiivueStage({
       nv.annotationActiveGroup = 'shape'
       nv.annotationActiveLabel = penValue
       nv.annotationStyle = {
-        // Outline only, as uikit drew shapes before core took over.
         fillColor: [...rgb, 0],
         strokeColor: [...rgb, 1],
         strokeWidth: 2,
@@ -1409,8 +1401,23 @@ export function NiivueStage({
     shapeTool,
     penValue,
     loadedVersion,
-    dpr,
   ])
+
+  // Once per instance and display, so an agent's later ruler settings stick.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
+  useEffect(() => {
+    const nv = nvRef.current
+    if (!nv) return
+    // Overlapping shapes stay separate, as drawn.
+    nv.annotationMergedGroups = []
+    // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
+    nv.rulerTickWidth = 1
+    nv.rulerTickLength = 6 * dpr
+    nv.rulerTickGap = 0
+    nv.rulerLabelStyle = 'along'
+    nv.rulerFontSize = 22
+    nv.drawScene()
+  }, [loadedVersion, dpr])
 
   // Draw mode, once the volumes have loaded: refinement swaps in a finer
   // volume, and a drawing must match the volume it was started on. A new

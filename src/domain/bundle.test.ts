@@ -44,7 +44,11 @@ describe('a saved view round trip', () => {
       viewMode: 'render',
       clipPlanes: [],
       crosshairMm: [1, 2, 3],
-      annotations: { whole: [{ id: 'a' }], cut: [], other: [{ id: 'b' }] },
+      annotations: {
+        whole: [{ id: 'a', style: { fillColor: [1, 0, 0, 0.3] } }],
+        cut: [],
+        other: [{ id: 'b' }],
+      },
       stack: {
         levels: ['whole', 'cut'],
         blocks: { whole: { grid: 2 } as never },
@@ -53,7 +57,9 @@ describe('a saved view round trip', () => {
     })
     expect(bundleViewVolumeIds(built)).toEqual(['cut', 'stat', 'aal', 'whole'])
     // Annotations on volumes the bundle doesn't carry, or with no shapes, drop.
-    expect(built.app.annotations).toEqual({ whole: [{ id: 'a' }] })
+    expect(built.app.annotations).toEqual({
+      whole: [{ id: 'a', style: { fillColor: [1, 0, 0, 0.3] } }],
+    })
     expect(built.app.hidden).toEqual({ cut: 0.4 })
 
     const saved: BundlePane = JSON.parse(JSON.stringify(built))
@@ -68,7 +74,10 @@ describe('a saved view round trip', () => {
       'new-cut': { colormap: 'gray', opacity: 0.4, hidden: true },
     })
     expect(applied.hiddenLabels).toEqual({ 'new-aal': [4, 5] })
-    expect(applied.annotations).toEqual({ 'new-whole': [{ id: 'a' }] })
+    // An old fill is dropped: NeuroVue draws shapes outline-only.
+    expect(applied.annotations).toEqual({
+      'new-whole': [{ id: 'a', style: { fillColor: [1, 0, 0, 0] } }],
+    })
     expect(applied.camera).toEqual(camera)
     expect(applied.crosshairPos).toEqual([1, 2, 3])
     expect(applied.stack).toEqual({
