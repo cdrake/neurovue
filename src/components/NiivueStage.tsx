@@ -51,6 +51,7 @@ import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import type { MeshLayer } from '../domain/meshes'
 import { markPaintedSlices, sliceRuns } from '../domain/paintedSlices'
+import { FIT_2D, primaryDragMode2D } from '../domain/panZoom2D'
 import { listenToPencil, pencilFeedback } from '../domain/pencil'
 import { attachPointLabels } from '../domain/pointLabels'
 import { gzip, pickNifti, saveFile } from '../domain/saveFile'
@@ -64,6 +65,7 @@ import {
   stageControlHint,
 } from '../domain/stageControlSurface'
 import {
+  COARSE_POINTER,
   StageControls,
   type StageControlsActions,
   type StageControlsState,
@@ -452,6 +454,7 @@ interface NiiVueLike {
   scaleMultiplier?: number
   // 2D pan (x, y, z mm) and zoom (w).
   pan2Dxyzmm?: ArrayLike<number>
+  primaryDragMode?: number
   volumeIllumination?: number
   volumeGradientOpacity?: number
   volumeSilhouette?: number
@@ -828,6 +831,8 @@ export function NiivueStage({
   // Whether the error overlay is a mesh's, so a later good sync can clear it
   // without hiding a volume error.
   const hasMeshErrorRef = useRef(false)
+  // The last press, for a double-click or double-tap that fits the 2D views.
+  const lastPressRef = useRef<{ t: number; x: number; y: number } | null>(null)
   // Two-finger pinch tracking for render-view zoom (see handlePinch*).
   const pinchPointers = useRef<Map<number, { x: number; y: number }>>(new Map())
   const pinchDistance = useRef<number | null>(null)
@@ -1096,6 +1101,8 @@ export function NiivueStage({
           isLegendVisible: true,
           isLegendToggleEnabled: true,
           isOrientCubeVisible: true,
+          // A 2D wheel or pinch zoom holds the point under the pointer still.
+          wheelZoomAnchor: 'pointer',
           isOrientationTextVisible: viewMode !== 'render',
           show3Dcrosshair: false,
           showRender: NIVUE_SHOW_RENDER_ALWAYS,
@@ -2026,6 +2033,10 @@ export function NiivueStage({
     // memory). NiiVue's native wheel doesn't page here, so drive the crosshair's
     // through-plane voxel ourselves. Multiplanar falls through to native.
     if (!isRenderMode) {
+      const isZoomWheel = event.ctrlKey || event.metaKey
+      setPrimaryDragMode(nv, isZoomWheel)
+      // niivue zooms it (see primaryDragMode2D).
+      if (isZoomWheel) return
       const step = sliceWheelStep(viewMode, event.deltaY)
       if (step && nv.moveCrosshairInVox) {
         event.preventDefault()
@@ -2073,6 +2084,32 @@ export function NiivueStage({
     const points = [...pinchPointers.current.values()]
     if (points.length < 2) return null
     return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+  }
+
+  // Before niivue's pointerdown reads the drag mode. A double-click or
+  // double-tap with no tool on fits the 2D views again.
+  function handleStagePointerDown(
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void {
+    const nv = nvRef.current
+    if (nv && !isRenderMode) {
+      setPrimaryDragMode(nv, false)
+      const last = lastPressRef.current
+      const now = event.timeStamp
+      lastPressRef.current = { t: now, x: event.clientX, y: event.clientY }
+      if (
+        !toolMode &&
+        last &&
+        now - last.t < DOUBLE_PRESS_MS &&
+        Math.hypot(event.clientX - last.x, event.clientY - last.y) <
+          DOUBLE_PRESS_PX
+      ) {
+        lastPressRef.current = null
+        nv.pan2Dxyzmm = Float32Array.from(FIT_2D)
+        nv.drawScene()
+      }
+    }
+    handlePinchDown(event)
   }
 
   function handlePinchDown(event: ReactPointerEvent<HTMLDivElement>): void {
@@ -2410,6 +2447,43 @@ export function NiivueStage({
   useEffect(() => {
     if (!isMagnifying) magnifierRef.current?.pointerMove(-1, -1)
   }, [isMagnifying])
+  // A Mac trackpad pinch reaches WKWebView as Safari gesture events, not as a
+  // ctrl+wheel: replay each 10% of it as one zoom-wheel notch. Touch screens
+  // pinch through niivue's pointers instead.
+  useEffect(() => {
+    const stage = stageRef.current
+    if (!stage || COARSE_POINTER) return
+    let notchScale = 1
+    const onGesture = (event: Event): void => {
+      event.preventDefault()
+      const gesture = event as Event & {
+        scale: number
+        clientX: number
+        clientY: number
+      }
+      if (event.type === 'gesturestart') notchScale = 1
+      const ratio = gesture.scale / notchScale
+      if (Math.abs(Math.log(ratio)) < Math.log(1.1)) return
+      notchScale = gesture.scale
+      canvasRef.current?.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          metaKey: true,
+          // A 2D zoom reads only the sign; the 3D render zooms 0.1 a notch.
+          deltaY: ratio > 1 ? -100 : 100,
+          clientX: gesture.clientX,
+          clientY: gesture.clientY,
+        }),
+      )
+    }
+    for (const type of ['gesturestart', 'gesturechange'])
+      stage.addEventListener(type, onGesture)
+    return () => {
+      for (const type of ['gesturestart', 'gesturechange'])
+        stage.removeEventListener(type, onGesture)
+    }
+  }, [])
   // Every render: the controls skip a redraw when nothing they show changed.
   useEffect(() => {
     const input = stageControlsInputRef.current
@@ -2420,7 +2494,7 @@ export function NiivueStage({
     <div
       className="nv-render-stage"
       onPointerDown={clearSnapSelection}
-      onPointerDownCapture={handlePinchDown}
+      onPointerDownCapture={handleStagePointerDown}
       onPointerMoveCapture={handlePinchMove}
       onPointerUpCapture={handlePinchUp}
       onPointerCancelCapture={handlePinchUp}
@@ -2728,6 +2802,15 @@ function crosshairStepForEvent(event: KeyboardEvent): VoxelStep | null {
 // one slice. Scroll down advances the through-plane voxel (wheel-down = next);
 // which anatomical direction that is depends on the volume's orientation.
 // Multiplanar/render return null (the wheel keeps its zoom / native behaviour).
+const DOUBLE_PRESS_MS = 350
+const DOUBLE_PRESS_PX = 12
+
+function setPrimaryDragMode(nv: NiiVueLike, isZoomWheel: boolean): void {
+  const mode = primaryDragMode2D(nv.pan2Dxyzmm?.[3] ?? 1, isZoomWheel)
+  // The setter emits a change event; skip it when nothing changes.
+  if (nv.primaryDragMode !== mode) nv.primaryDragMode = mode
+}
+
 function sliceWheelStep(
   viewMode: ViewModeId,
   deltaY: number,
