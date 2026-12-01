@@ -3054,10 +3054,10 @@ export function App(): JSX.Element {
                     ) : (
                       <section className="nv-control-section">
                         <p className="nv-mode-note">
-                          Zoom and clip planes apply to the 3D render. In 2D
-                          modes, scroll to page through slices and click to move
-                          the crosshair. Switch to <strong>3D</strong> for
-                          render controls.
+                          In 2D modes, scroll to page through slices, click to
+                          move the crosshair, and pinch or hold ⌘/Ctrl and
+                          scroll to zoom. Clip planes apply to the 3D render:
+                          switch to <strong>3D</strong> for render controls.
                         </p>
                       </section>
                     )}

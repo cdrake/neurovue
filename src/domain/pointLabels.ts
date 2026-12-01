@@ -1,4 +1,4 @@
-import type { UIKitOverlayRenderer } from '@niivue/niivue'
+import type { OverlayRenderer } from '@niivue/niivue'
 import {
   type MMPoint,
   type PointLabelPlacement,
@@ -10,7 +10,7 @@ import {
 export interface PointLabelViewer {
   mmToRenderCanvas?(mm: [number, number, number]): [number, number] | null
   explodedMM?(mm: [number, number, number]): [number, number, number]
-  registerOverlayRenderer?(renderer: UIKitOverlayRenderer): () => void
+  registerOverlayRenderer?(renderer: OverlayRenderer): () => void
   drawScene(): void
 }
 

@@ -6,7 +6,7 @@ import { EXPRESS_VIEW_SHORTCUT } from '../hooks/useNativeMenu'
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** A menu accelerator as the platform writes it (⇧⌘O or Ctrl+Shift+O). */
-function accel(key: string, shift = false, alt = false): string {
+export function accel(key: string, shift = false, alt = false): string {
   return IS_MAC
     ? `${alt ? '⌥' : ''}${shift ? '⇧' : ''}⌘${key}`
     : `Ctrl+${shift ? 'Shift+' : ''}${alt ? 'Alt+' : ''}${key}`
@@ -22,6 +22,8 @@ const TOUCH: Section = {
     ['Drag (3D)', 'Rotate'],
     ['Pinch', 'Zoom'],
     ['Tap or drag (2D)', 'Move the crosshair'],
+    ['Drag (2D, zoomed)', 'Pan; a tap still moves the crosshair'],
+    ['Double-tap (2D)', 'Fit the slices again'],
     ['Slice slider', 'Next or previous slice'],
     ['Plane chips + slider', 'Pick and move a clip plane'],
     ['Apple Pencil', 'Draws while Draw is on; a finger moves the crosshair'],
@@ -44,6 +46,10 @@ const MOUSE_AND_KEYS: readonly Section[] = [
     rows: [
       ['Wheel', 'Next or previous slice'],
       ['Click or drag', 'Move the crosshair'],
+      ['Ctrl or ⌘ + wheel, pinch', 'Zoom at the pointer'],
+      ['Drag when zoomed', 'Pan; a click still moves the crosshair'],
+      [`${IS_MAC ? '⌘' : 'Ctrl'} + drag`, 'Pan, zoomed or not'],
+      ['Double-click', 'Fit the slices again'],
       ['Right-drag', 'Adjust contrast (window/level)'],
       ['H  L', 'Crosshair left, right'],
       ['J  K', 'Crosshair posterior, anterior'],

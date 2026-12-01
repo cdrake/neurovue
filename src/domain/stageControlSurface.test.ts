@@ -153,8 +153,8 @@ test('every button the stage lists can be pressed', () => {
   const full: StageControlsState = {
     ...state,
     box: { active: true, enabled: true },
-    measure: { active: false, enabled: true, tools: [], tool: '' },
-    shapes: { active: true, enabled: true, tools: [], tool: '' },
+    measure: { active: false, tools: [], tool: '' },
+    shapes: { active: true, tools: [], tool: '' },
     draw: {
       ...(state.draw as NonNullable<StageControlsState['draw']>),
       active: true,
