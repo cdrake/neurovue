@@ -132,6 +132,8 @@ export function WelcomeScreen({
                 />
               ) : null}
             </div>
+            {/* Under Start, not the page: a long Recent list would push it off screen. */}
+            <WelcomeTip />
           </section>
 
           <section aria-labelledby="nv-welcome-recent">
@@ -172,8 +174,6 @@ export function WelcomeScreen({
             )}
           </section>
         </div>
-
-        <WelcomeTip />
 
         <label className="nv-welcome-reopen">
           <input
