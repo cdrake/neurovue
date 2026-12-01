@@ -1,0 +1,53 @@
+import { expect, test } from 'bun:test'
+import type { NVImage, VectorAnnotation } from '@niivue/niivue'
+import { areaLabel, isAutoLabel } from './shapeLabels'
+
+// 20x20x1 axial grid of 1 mm voxels.
+const N = 20
+const volume = {
+  img: new Float32Array(N * N),
+  hdr: { scl_slope: 1, scl_inter: 0 },
+  dimsRAS: [3, N, N, 1],
+  pixDimsRAS: [1, 1, 1, 1],
+  matRAS: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+  img2RASstart: [0, 0, 0],
+  img2RASstep: [1, N, N * N],
+  nVox3D: N * N,
+} as unknown as NVImage
+
+const shape = (type: string): VectorAnnotation =>
+  ({
+    id: 'a',
+    label: 1,
+    group: 'shape',
+    sliceType: 0,
+    slicePosition: 0,
+    polygons: [
+      {
+        outer: [
+          { x: 0, y: 0 },
+          { x: 4, y: 0 },
+          { x: 4, y: 4 },
+          { x: 0, y: 4 },
+        ],
+        holes: [],
+      },
+    ],
+    shape: { type, start: { x: 0, y: 0 }, end: { x: 4, y: 4 } },
+    style: {
+      fillColor: [1, 0, 0, 0],
+      strokeColor: [1, 0, 0, 1],
+      strokeWidth: 2,
+    },
+  }) as VectorAnnotation
+
+test('a closed shape is labelled with its area; an arrow is not', () => {
+  expect(areaLabel(shape('rectangle'), volume)).toBe('Area: 16.0 mm²')
+  expect(areaLabel(shape('arrow'), volume)).toBeNull()
+})
+
+test('only no label or an area label is automatic', () => {
+  expect(isAutoLabel(undefined)).toBe(true)
+  expect(isAutoLabel('Area: 16.0 mm²')).toBe(true)
+  expect(isAutoLabel('lesion')).toBe(false)
+})

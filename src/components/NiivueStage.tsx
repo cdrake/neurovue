@@ -1,10 +1,12 @@
 import {
+  type AnnotationChangedDetail,
   type ColorMap,
   type NiiVueLocation,
   type NVImage,
   type OverlayRenderer,
   type SerializeOptions,
   subVolumeBox,
+  type VectorAnnotation,
 } from '@niivue/niivue'
 import {
   UIKitDrawingSlices,
@@ -16,6 +18,7 @@ import {
   type JSX,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
+  useCallback,
   useEffect,
   useMemo,
   useReducer,
@@ -59,6 +62,7 @@ import {
   type RenderShading,
   SHADING_PRESETS,
 } from '../domain/shading'
+import { areaLabel, isAutoLabel, RELABEL_ACTIONS } from '../domain/shapeLabels'
 import {
   replayStageControls,
   stageControlHint,
@@ -78,6 +82,7 @@ import {
 } from '../domain/svgExport'
 import { loadUIKitFont } from '../domain/uikitLayer'
 import { isEditableTarget } from './ControlsHelp'
+import { ShapeLabelMenu } from './ShapeLabelMenu'
 import { StageControlsMirror } from './StageControlsMirror'
 
 // The window NiiVue actually applied for a layer, plus the volume's robust
@@ -384,6 +389,10 @@ interface NiiVueLike {
     listener: (event: CustomEvent<{ sliceType: number }>) => void,
   ): void
   addEventListener?(
+    type: 'annotationChanged',
+    listener: (event: CustomEvent<AnnotationChangedDetail>) => void,
+  ): void
+  addEventListener?(
     type: 'change',
     listener: (
       event: CustomEvent<{ property: string; value: unknown }>,
@@ -393,6 +402,10 @@ interface NiiVueLike {
     type: 'locationChange',
     listener: (event: CustomEvent<NiiVueLocation>) => void,
     options?: boolean | EventListenerOptions,
+  ): void
+  removeEventListener?(
+    type: 'annotationChanged',
+    listener: (event: CustomEvent<AnnotationChangedDetail>) => void,
   ): void
   removeEventListener?(
     type: 'sliceTypeChange',
@@ -418,7 +431,15 @@ interface NiiVueLike {
   rulerLabelStyle?: 'boxed' | 'along'
   rulerFontSize?: number
   annotationStyle?: AnnotationStyle
-  readonly annotations?: readonly { id: string; group: string }[]
+  readonly annotations?: readonly VectorAnnotation[]
+  annotationAreaIsGeometric?: boolean
+  // Canvas px, as clientToCanvas gives them.
+  pickAnnotation?(
+    x: number,
+    y: number,
+    opts?: { accept?: (annotation: VectorAnnotation) => boolean },
+  ): { annotation: VectorAnnotation } | null
+  setAnnotationText?(id: string, text: string): void
   removeAnnotation?(id: string): void
   annotationUndo?(): void
   annotationRedo?(): void
@@ -1411,6 +1432,125 @@ export function NiivueStage({
     penValue,
     loadedVersion,
   ])
+
+  // A closed shape is labelled with its area, kept current as it is reshaped,
+  // until someone types a label of their own.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion attaches to a fresh instance.
+  useEffect(() => {
+    const nv = nvRef.current
+    if (!nv?.addEventListener) return
+    function onAnnotationChanged(
+      event: CustomEvent<AnnotationChangedDetail>,
+    ): void {
+      const volume = nv?.volumes?.[0] as NVImage | undefined
+      if (!nv || !volume || !RELABEL_ACTIONS.has(event.detail.action)) return
+      const ids = new Set([...event.detail.added, ...event.detail.updated])
+      for (const annotation of nv.annotations ?? []) {
+        if (!ids.has(annotation.id) || annotation.group !== 'shape') continue
+        if (!isAutoLabel(annotation.text)) continue
+        const label = areaLabel(
+          annotation,
+          volume,
+          nv.annotationAreaIsGeometric,
+        )
+        if (label && label !== annotation.text)
+          nv.setAnnotationText?.(annotation.id, label)
+      }
+    }
+    nv.addEventListener('annotationChanged', onAnnotationChanged)
+    return () =>
+      nv.removeEventListener?.('annotationChanged', onAnnotationChanged)
+  }, [loadedVersion])
+
+  // A shape's menu: right-click with a mouse, long-press with a finger or pen.
+  const [shapeMenu, setShapeMenu] = useState<{
+    id: string
+    x: number
+    y: number
+    text: string
+    area: string | null
+  } | null>(null)
+  const closeShapeMenu = useCallback(() => setShapeMenu(null), [])
+  // An emptied label goes back to the area.
+  const saveShapeLabel = useCallback(
+    (text: string) => {
+      if (shapeMenu)
+        nvRef.current?.setAnnotationText?.(
+          shapeMenu.id,
+          text.trim() || shapeMenu.area || '',
+        )
+      setShapeMenu(null)
+    },
+    [shapeMenu],
+  )
+  useEffect(() => {
+    const stage = stageRef.current
+    setShapeMenu(null)
+    if (!isShapesActive || !stage) return
+    let press: { x: number; y: number; id: number } | null = null
+    let timer = 0
+    function open(x: number, y: number): void {
+      const nv = nvRef.current
+      const at = nv?.clientToCanvas?.(x, y)
+      const annotation = at
+        ? nv?.pickAnnotation?.(at[0], at[1], {
+            // Free has no label anchor in NiiVue, so nothing to edit.
+            accept: (a) => a.group === 'shape' && Boolean(a.shape),
+          })?.annotation
+        : null
+      const volume = nv?.volumes?.[0] as NVImage | undefined
+      if (!nv || !annotation || !stage) return
+      const box = stage.getBoundingClientRect()
+      setShapeMenu({
+        id: annotation.id,
+        x: x - box.left,
+        y: y - box.top,
+        text: annotation.text ?? '',
+        area: volume
+          ? areaLabel(annotation, volume, nv.annotationAreaIsGeometric)
+          : null,
+      })
+    }
+    function onDown(event: PointerEvent): void {
+      window.clearTimeout(timer)
+      press = null
+      if (event.target !== canvasRef.current) return
+      const isMouse = event.pointerType === 'mouse'
+      if (isMouse ? event.button !== 2 : !event.isPrimary) return
+      press = { x: event.clientX, y: event.clientY, id: event.pointerId }
+      if (isMouse) return
+      timer = window.setTimeout(() => {
+        if (press) open(press.x, press.y)
+        press = null
+      }, LONG_PRESS_MS)
+    }
+    function onMove(event: PointerEvent): void {
+      if (!press || event.pointerId !== press.id) return
+      if (isTap(press, { x: event.clientX, y: event.clientY })) return
+      window.clearTimeout(timer)
+      press = null
+    }
+    function onUp(event: PointerEvent): void {
+      const start = press
+      press = null
+      window.clearTimeout(timer)
+      if (start && event.pointerType === 'mouse' && event.button === 2)
+        if (isTap(start, { x: event.clientX, y: event.clientY }))
+          open(event.clientX, event.clientY)
+    }
+    const options = { capture: true }
+    stage.addEventListener('pointerdown', onDown, options)
+    window.addEventListener('pointermove', onMove, options)
+    window.addEventListener('pointerup', onUp, options)
+    window.addEventListener('pointercancel', onUp, options)
+    return () => {
+      window.clearTimeout(timer)
+      stage.removeEventListener('pointerdown', onDown, options)
+      window.removeEventListener('pointermove', onMove, options)
+      window.removeEventListener('pointerup', onUp, options)
+      window.removeEventListener('pointercancel', onUp, options)
+    }
+  }, [isShapesActive])
 
   // Once per instance and display, so an agent's later ruler settings stick.
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
@@ -2542,6 +2682,17 @@ export function NiivueStage({
         actions={stageControlsActions}
         state={stageControlsState}
       />
+      {shapeMenu ? (
+        <ShapeLabelMenu
+          key={shapeMenu.id}
+          x={shapeMenu.x}
+          y={shapeMenu.y}
+          text={shapeMenu.text}
+          area={shapeMenu.area}
+          onSave={saveShapeLabel}
+          onClose={closeShapeMenu}
+        />
+      ) : null}
       {visibleTip && !isStatusError ? (
         <div className="nv-render-status" role="status">
           {TIP_TEXT[visibleTip]}
@@ -2708,6 +2859,8 @@ function applyBlockExplode(nv: NiiVueLike, blocks: BlockSettings): void {
 
 // Two taps on the same brick this close together view it on its own.
 const DOUBLE_TAP_MS = 400
+// iOS's own long-press delay.
+const LONG_PRESS_MS = 500
 
 // Outline `selection`'s brick where the render draws it and dim the other
 // bricks of the base volume; null (or an untiled volume) clears both.
