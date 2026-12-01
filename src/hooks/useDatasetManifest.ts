@@ -79,6 +79,10 @@ export function useDatasetManifest({
   const isOpeningDatasetRef = useRef(false)
   const promoteRecentRef = useRef(promoteRecent)
   const [serverUrl, setServerUrl] = useState('')
+  // Callers that just opened a dataset (a bundle import) refresh from a
+  // closure made before the new URL rendered; read it at call time.
+  const serverUrlRef = useRef(serverUrl)
+  serverUrlRef.current = serverUrl
   const [datasetRoot, setDatasetRoot] = useState('')
   const [bidsName, setBidsName] = useState('')
   const [bidsDatasetDoi, setBidsDatasetDoi] = useState('')
@@ -179,11 +183,12 @@ export function useDatasetManifest({
 
   const refreshDesktopManifestData = useCallback(
     async (selectId?: string): Promise<DesktopManifest | null> => {
-      if (!serverUrl) return null
-      const nextManifest = await fetchDesktopManifest(serverUrl)
-      manifestVersionRef.current = await fetchDesktopManifestVersion(
-        serverUrl,
-      ).catch(() => null)
+      const url = serverUrlRef.current
+      if (!url) return null
+      const nextManifest = await fetchDesktopManifest(url)
+      manifestVersionRef.current = await fetchDesktopManifestVersion(url).catch(
+        () => null,
+      )
       setManifest(nextManifest)
       if (selectId && nextManifest.items.some((item) => item.id === selectId)) {
         setSelectedId(selectId)
@@ -191,7 +196,7 @@ export function useDatasetManifest({
       setBackgroundStatus(manifestLoadedStatus(nextManifest))
       return nextManifest
     },
-    [serverUrl, setBackgroundStatus],
+    [setBackgroundStatus],
   )
 
   const refreshDesktopManifest = useCallback(
