@@ -17,7 +17,7 @@ const TOUCH_TIPS = [
 ]
 
 const MOUSE_TIPS = [
-  `Hold ${ZOOM_KEY} and scroll a 2D view to zoom at the pointer. Zoomed in, a drag pans.`,
+  `Hold ${ZOOM_KEY} and scroll a 2D view to zoom at the pointer. Hold ${ZOOM_KEY} and drag to pan, zoomed or not.`,
   'Double-click a 2D view to fit the slices again.',
   'Right-drag a 2D view to adjust contrast (window/level).',
   'In the 3D view, press C to pick a clip plane; the wheel then moves it.',
