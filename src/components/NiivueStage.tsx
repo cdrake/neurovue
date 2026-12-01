@@ -51,11 +51,7 @@ import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import type { MeshLayer } from '../domain/meshes'
 import { markPaintedSlices, sliceRuns } from '../domain/paintedSlices'
-import {
-  FIT_2D,
-  primaryDragMode2D,
-  zoomTipShowsAfter,
-} from '../domain/panZoom2D'
+import { FIT_2D, primaryDragMode2D, tipShowsAfter } from '../domain/panZoom2D'
 import { listenToPencil, pencilFeedback } from '../domain/pencil'
 import { attachPointLabels } from '../domain/pointLabels'
 import { gzip, pickNifti, saveFile } from '../domain/saveFile'
@@ -850,8 +846,8 @@ export function NiivueStage({
   // The magnifying lens follows the pointer only while Magnify is on.
   const [isMagnifying, setIsMagnifying] = useState(false)
   const isMagnifyingRef = useRef(false)
-  const zoomTipShowsRef = useRef<number | null>(null)
-  const [isZoomTipVisible, setIsZoomTipVisible] = useState(false)
+  const tipShowsRef = useRef<Partial<Record<TipId, number>>>({})
+  const [visibleTip, setVisibleTip] = useState<TipId | null>(null)
   isMagnifyingRef.current = isMagnifying
   const magnifierRef = useRef<UIKitMagnifierOverlay | null>(null)
   // The lens's enlargement; the slider sets it, a pinch or wheel reports it.
@@ -2028,14 +2024,15 @@ export function NiivueStage({
     clearSnapSelection()
   }
 
-  // Touch zooms by pinching; the tip is for the mouse and trackpad.
-  function noteWheelForZoomTip(isZoomWheel: boolean): void {
-    if (COARSE_POINTER || (isZoomTipVisible && !isZoomWheel)) return
-    const shows = zoomTipShowsRef.current ?? readZoomTipShows()
-    const next = zoomTipShowsAfter(shows, isZoomWheel)
-    zoomTipShowsRef.current = next
-    if (next !== shows) writeZoomTipShows(next)
-    setIsZoomTipVisible(!isZoomWheel && next !== shows)
+  // A cue shows the tip (at most TIP_SHOWS times); using its control retires it.
+  function noteTip(id: TipId, isUsed: boolean): void {
+    if (visibleTip === id && !isUsed) return
+    const shows = tipShowsRef.current[id] ?? readTipShows(id)
+    const next = tipShowsAfter(shows, isUsed)
+    tipShowsRef.current[id] = next
+    if (next !== shows) writeTipShows(id, next)
+    if (!isUsed && next !== shows) setVisibleTip(id)
+    else if (isUsed && visibleTip === id) setVisibleTip(null)
   }
 
   function handleWheelCapture(event: ReactWheelEvent<HTMLDivElement>): void {
@@ -2051,7 +2048,9 @@ export function NiivueStage({
     if (!isRenderMode) {
       const isZoomWheel = event.ctrlKey || event.metaKey
       setPrimaryDragMode(nv, isZoomWheel)
-      noteWheelForZoomTip(isZoomWheel)
+      // Touch zooms by pinching, so the zoom tip is for the mouse and trackpad.
+      if (!COARSE_POINTER) noteTip('zoom', isZoomWheel)
+      if (isZoomWheel) noteTip('fit', false)
       // niivue zooms it (see primaryDragMode2D).
       if (isZoomWheel) return
       const step = sliceWheelStep(viewMode, event.deltaY)
@@ -2124,6 +2123,7 @@ export function NiivueStage({
         lastPressRef.current = null
         nv.pan2Dxyzmm = Float32Array.from(FIT_2D)
         nv.drawScene()
+        noteTip('fit', true)
       }
     }
     handlePinchDown(event)
@@ -2135,7 +2135,10 @@ export function NiivueStage({
       x: event.clientX,
       y: event.clientY,
     })
-    if (pinchPointers.current.size === 2) pinchDistance.current = pinchSpan()
+    if (pinchPointers.current.size !== 2) return
+    pinchDistance.current = pinchSpan()
+    // niivue zooms a 2D pinch itself.
+    if (!isRenderMode && !isMagnifyingRef.current) noteTip('fit', false)
   }
 
   function handlePinchMove(event: ReactPointerEvent<HTMLDivElement>): void {
@@ -2502,13 +2505,10 @@ export function NiivueStage({
     }
   }, [])
   useEffect(() => {
-    if (!isZoomTipVisible) return
-    const timer = window.setTimeout(
-      () => setIsZoomTipVisible(false),
-      ZOOM_TIP_MS,
-    )
+    if (!visibleTip) return
+    const timer = window.setTimeout(() => setVisibleTip(null), TIP_MS)
     return () => window.clearTimeout(timer)
-  }, [isZoomTipVisible])
+  }, [visibleTip])
 
   // Every render: the controls skip a redraw when nothing they show changed.
   useEffect(() => {
@@ -2541,9 +2541,9 @@ export function NiivueStage({
         actions={stageControlsActions}
         state={stageControlsState}
       />
-      {isZoomTipVisible && !isStatusError ? (
+      {visibleTip && !isStatusError ? (
         <div className="nv-render-status" role="status">
-          Hold {ZOOM_MODIFIER} and scroll to zoom
+          {TIP_TEXT[visibleTip]}
         </div>
       ) : null}
       {isStatusError ? (
@@ -2828,26 +2828,27 @@ function crosshairStepForEvent(event: KeyboardEvent): VoxelStep | null {
   return null
 }
 
-// Mouse-wheel slice paging for the single-plane 2D modes. The displayed slice
-// follows the crosshair's through-plane voxel, so stepping that axis pages by
-// one slice. Scroll down advances the through-plane voxel (wheel-down = next);
-// which anatomical direction that is depends on the volume's orientation.
-// Multiplanar/render return null (the wheel keeps its zoom / native behaviour).
-const ZOOM_TIP_KEY = 'neurovue.zoomTipShows.v1'
-const ZOOM_TIP_MS = 3000
+type TipId = 'zoom' | 'fit'
+const TIP_MS = 3000
 const ZOOM_MODIFIER = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
+const TIP_TEXT: Record<TipId, string> = {
+  zoom: `Hold ${ZOOM_MODIFIER} and scroll to zoom`,
+  fit: `Drag to pan, double-${COARSE_POINTER ? 'tap' : 'click'} to fit`,
+}
 
-function readZoomTipShows(): number {
+function readTipShows(id: TipId): number {
   try {
-    return Number(window.localStorage.getItem(ZOOM_TIP_KEY)) || 0
+    return (
+      Number(window.localStorage.getItem(`neurovue.tipShows.${id}.v1`)) || 0
+    )
   } catch {
     return 0
   }
 }
 
-function writeZoomTipShows(shows: number): void {
+function writeTipShows(id: TipId, shows: number): void {
   try {
-    window.localStorage.setItem(ZOOM_TIP_KEY, String(shows))
+    window.localStorage.setItem(`neurovue.tipShows.${id}.v1`, String(shows))
   } catch {
     // localStorage may be disabled — the tip just shows again next launch.
   }
@@ -2862,6 +2863,11 @@ function setPrimaryDragMode(nv: NiiVueLike, isZoomWheel: boolean): void {
   if (nv.primaryDragMode !== mode) nv.primaryDragMode = mode
 }
 
+// Mouse-wheel slice paging for the single-plane 2D modes. The displayed slice
+// follows the crosshair's through-plane voxel, so stepping that axis pages by
+// one slice. Scroll down advances the through-plane voxel (wheel-down = next);
+// which anatomical direction that is depends on the volume's orientation.
+// Multiplanar/render return null (the wheel keeps its zoom / native behaviour).
 function sliceWheelStep(
   viewMode: ViewModeId,
   deltaY: number,
