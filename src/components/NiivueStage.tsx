@@ -1,5 +1,4 @@
 import {
-  type AnnotationScreenShape,
   type ColorMap,
   type NiiVueLocation,
   type NVImage,
@@ -406,7 +405,6 @@ interface NiiVueLike {
   // Vector annotations (the measure tool), drawn by core.
   annotationIsEnabled?: boolean
   annotationTool?: string
-  readonly annotationScreenShapes?: readonly AnnotationScreenShape[]
   clearAnnotations?(): void
   // Measurements and shapes are kept apart by group, so each clears alone.
   annotationActiveGroup?: string
@@ -892,10 +890,6 @@ export function NiivueStage({
   blockSelectionRef.current = blockSelection
   const onBlockViewRef = useRef(onBlockView)
   onBlockViewRef.current = onBlockView
-  // Null once the uikit overlay is drawing; otherwise why measuring is off.
-  const [measureUnavailable, setMeasureUnavailable] = useState<string | null>(
-    'Loading measure tool.',
-  )
   // Draw tool: a pen (or eraser) on 2D slices, painting a label map over the
   // base volume. Like measuring, off by default so a tap moves the crosshair.
   const [drawTool, setDrawTool] = useState<DrawToolId>('pen')
@@ -979,18 +973,13 @@ export function NiivueStage({
     let unregisterMagnifier: (() => void) | null = null
     let detachMagnifier: (() => void) | null = null
 
-    // Core draws annotations; the uikit font gates the lens, point labels and
-    // stage controls.
-    function attachAnnotationLayer(nv: NiiVueLike): void {
+    // The lens, point labels and stage controls wait for the uikit font.
+    function attachUIKitOverlays(nv: NiiVueLike): void {
       const register = nv.registerOverlayRenderer
-      if (!register) {
-        setMeasureUnavailable('This NiiVue build has no overlay hook.')
-        return
-      }
+      if (!register) return
       loadUIKitFont()
         .then((font) => {
           if (cancelled || nvRef.current !== nv) return
-          setMeasureUnavailable(null)
           detachPointLabels = attachPointLabels(nv, font)
           const clientToCanvas = nv.clientToCanvas
           if (clientToCanvas) {
@@ -1045,11 +1034,6 @@ export function NiivueStage({
         .catch((error: unknown) => {
           if (cancelled) return
           console.error('[neurovue] uikit font failed to load', error)
-          setMeasureUnavailable(
-            `Measure tool unavailable: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          )
         })
     }
 
@@ -1148,7 +1132,7 @@ export function NiivueStage({
           )
           drawingSlicesRef.current = drawingSlices
         }
-        attachAnnotationLayer(nv)
+        attachUIKitOverlays(nv)
         const attachedCanvas = activeCanvasFor(nv, canvas)
         canvasRef.current = attachedCanvas
         resizeNiiVue(nv, attachedCanvas, stage)
@@ -1375,9 +1359,16 @@ export function NiivueStage({
 
   // Measure and shapes: hand left-drag to a NiiVue annotation tool. 2D only,
   // since there is no slice plane to annotate in the 3D render.
-  const isAnnotationReady = !isRenderMode && measureUnavailable === null
-  const isMeasureActive = isMeasuring && isAnnotationReady
-  const isShapesActive = toolMode === 'shapes' && isAnnotationReady
+  const isMeasureActive = isMeasuring && !isRenderMode
+  // Tracked so the ruler's tick length follows a window moved between displays.
+  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1)
+  useEffect(() => {
+    const query = window.matchMedia(`(resolution: ${dpr}dppx)`)
+    const onChange = (): void => setDpr(window.devicePixelRatio || 1)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [dpr])
+  const isShapesActive = toolMode === 'shapes' && !isRenderMode
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
   useEffect(() => {
     const nv = nvRef.current
@@ -1385,8 +1376,6 @@ export function NiivueStage({
     // Overlapping shapes stay separate, as drawn.
     nv.annotationMergedGroups = []
     // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
-    // shortcut: dpr read here, not on display change; re-applies on the next tool or load change.
-    const dpr = window.devicePixelRatio || 1
     nv.rulerTickWidth = 1
     nv.rulerTickLength = 6 * dpr
     nv.rulerTickGap = 0
@@ -1420,6 +1409,7 @@ export function NiivueStage({
     shapeTool,
     penValue,
     loadedVersion,
+    dpr,
   ])
 
   // Draw mode, once the volumes have loaded: refinement swaps in a finer
@@ -2249,14 +2239,12 @@ export function NiivueStage({
         ? null
         : {
             active: isMeasureActive,
-            enabled: measureUnavailable === null,
             tools: MEASURE_TOOLS,
             tool: measureTool,
           },
     shapes: primaryItem
       ? {
           active: isShapesActive,
-          enabled: measureUnavailable === null,
           tools: SHAPE_TOOLS,
           tool: shapeTool,
         }

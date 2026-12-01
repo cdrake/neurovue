@@ -163,8 +163,8 @@ export interface StageControlsState {
     presets: readonly { id: string; label: string }[]
     value: string | null
   } | null
-  measure: (ToolGroup & { enabled: boolean }) | null
-  shapes: (ToolGroup & { enabled: boolean }) | null
+  measure: ToolGroup | null
+  shapes: ToolGroup | null
   draw:
     | (ToolGroup & {
         enabled: boolean
@@ -432,11 +432,11 @@ export class StageControls implements OverlayRenderer {
     }
     if (state.measure) {
       row.push(
-        this.toolButton('measure', 'Measure', state.measure.enabled, {
+        this.toolButton('measure', 'Measure', true, {
           on: state.measure.active,
           click: () => this.actions?.measure(),
         }),
-        this.toolButton('clear-measure', 'Clear ruler', state.measure.enabled, {
+        this.toolButton('clear-measure', 'Clear ruler', true, {
           click: () => this.actions?.clearMeasurements(),
         }),
       )
@@ -444,7 +444,7 @@ export class StageControls implements OverlayRenderer {
     const { shapes } = state
     if (shapes) {
       row.push(
-        this.toolButton('shapes', 'Shapes', shapes.enabled, {
+        this.toolButton('shapes', 'Shapes', true, {
           on: shapes.active,
           click: () => this.actions?.shapes(),
         }),

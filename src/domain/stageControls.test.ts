@@ -79,8 +79,8 @@ const phone: StageControlsState = {
   viewMode: 'Ax',
   hasVolume: true,
   look: null,
-  measure: { active: false, enabled: true, tools, tool: 'pen' },
-  shapes: { active: false, enabled: true, tools, tool: 'pen' },
+  measure: { active: false, tools, tool: 'pen' },
+  shapes: { active: false, tools, tool: 'pen' },
   draw: {
     active: true,
     enabled: true,

@@ -102,8 +102,8 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
   }
   if (measure) {
     controls.push(
-      toggle('measure', 'Measure', measure.active, measure.enabled),
-      button('clear-measure', 'Clear ruler', measure.enabled),
+      toggle('measure', 'Measure', measure.active, true),
+      button('clear-measure', 'Clear ruler', true),
     )
     if (measure.active) {
       controls.push(
@@ -112,7 +112,7 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
     }
   }
   if (shapes) {
-    controls.push(toggle('shapes', 'Shapes', shapes.active, shapes.enabled))
+    controls.push(toggle('shapes', 'Shapes', shapes.active, true))
     if (shapes.active) {
       controls.push(
         segmented('shape-tool', 'Shape', shapes.tools, shapes.tool),
