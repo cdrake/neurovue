@@ -3554,6 +3554,55 @@ button {
   }
 }
 
+/* A shape's context menu, placed where it was opened. */
+.nv-shape-menu {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+  background: #12130f;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.nv-shape-menu button {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nv-shape-menu button:hover,
+.nv-shape-menu button:focus-visible {
+  background: #1c1d18;
+  color: var(--amber);
+}
+
+.nv-shape-menu input {
+  width: 200px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0b0c09;
+  color: var(--text);
+  /* 16px or more, or iOS zooms the page into the field. */
+  font-size: max(16px, 0.8125rem);
+}
+
+@media (pointer: coarse) {
+  .nv-shape-menu input {
+    min-height: 44px;
+  }
+}
+
 /* Deck: one row per saved view. */
 .nv-deck-steps {
   display: grid;
