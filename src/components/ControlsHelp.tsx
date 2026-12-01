@@ -48,6 +48,7 @@ const MOUSE_AND_KEYS: readonly Section[] = [
       ['Click or drag', 'Move the crosshair'],
       ['Ctrl or ⌘ + wheel, pinch', 'Zoom at the pointer'],
       ['Drag when zoomed', 'Pan; a click still moves the crosshair'],
+      [`${IS_MAC ? '⌘' : 'Ctrl'} + drag`, 'Pan, zoomed or not'],
       ['Double-click', 'Fit the slices again'],
       ['Right-drag', 'Adjust contrast (window/level)'],
       ['H  L', 'Crosshair left, right'],

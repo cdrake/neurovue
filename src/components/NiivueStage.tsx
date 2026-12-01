@@ -2109,7 +2109,8 @@ export function NiivueStage({
   ): void {
     const nv = nvRef.current
     if (nv && !isRenderMode) {
-      setPrimaryDragMode(nv, false)
+      // Ctrl-click is a right-click on a Mac, so ⌘ is the Mac's pan key.
+      setPrimaryDragMode(nv, event.metaKey || event.ctrlKey)
       const last = lastPressRef.current
       const now = event.timeStamp
       lastPressRef.current = { t: now, x: event.clientX, y: event.clientY }
@@ -2857,8 +2858,8 @@ function writeTipShows(id: TipId, shows: number): void {
 const DOUBLE_PRESS_MS = 350
 const DOUBLE_PRESS_PX = 12
 
-function setPrimaryDragMode(nv: NiiVueLike, isZoomWheel: boolean): void {
-  const mode = primaryDragMode2D(nv.pan2Dxyzmm?.[3] ?? 1, isZoomWheel)
+function setPrimaryDragMode(nv: NiiVueLike, isModified: boolean): void {
+  const mode = primaryDragMode2D(nv.pan2Dxyzmm?.[3] ?? 1, isModified)
   // The setter emits a change event; skip it when nothing changes.
   if (nv.primaryDragMode !== mode) nv.primaryDragMode = mode
 }
