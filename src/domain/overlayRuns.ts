@@ -3,6 +3,19 @@ export type RunTag = {
   title: string
   startedAt: number
   sessionDir: string
+  /** Workflow and target; a later run with the same source replaces this run's overlays. */
+  source: string
+}
+
+/** Overlay ids an earlier run with `source` left that the latest run (`kept`) didn't reproduce. */
+export function supersededRunOverlays(
+  runs: Record<string, RunTag>,
+  source: string,
+  kept: ReadonlySet<string>,
+): string[] {
+  return Object.keys(runs).filter(
+    (id) => runs[id].source === source && !kept.has(id),
+  )
 }
 
 /** `runs` maps item id to its run tag. Consecutive items of one run (or untagged) share a group. */
