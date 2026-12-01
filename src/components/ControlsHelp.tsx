@@ -6,7 +6,7 @@ import { EXPRESS_VIEW_SHORTCUT } from '../hooks/useNativeMenu'
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** A menu accelerator as the platform writes it (⇧⌘O or Ctrl+Shift+O). */
-function accel(key: string, shift = false, alt = false): string {
+export function accel(key: string, shift = false, alt = false): string {
   return IS_MAC
     ? `${alt ? '⌥' : ''}${shift ? '⇧' : ''}⌘${key}`
     : `Ctrl+${shift ? 'Shift+' : ''}${alt ? 'Alt+' : ''}${key}`

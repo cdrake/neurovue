@@ -1523,6 +1523,42 @@ button {
   padding: 16px 12px;
 }
 
+.nv-welcome-tip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  border-left: 2px solid var(--amber);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  padding: 8px 12px;
+}
+
+.nv-welcome-tip > svg {
+  flex: none;
+  align-self: center;
+  color: var(--amber);
+}
+
+.nv-welcome-tip > span {
+  flex: 1 1 240px;
+}
+
+.nv-welcome-tip strong {
+  color: var(--ink);
+}
+
+.nv-welcome-tip button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--amber);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .nv-welcome-privacy {
   justify-self: start;
   color: var(--muted);
