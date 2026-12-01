@@ -13,6 +13,7 @@ import {
 import type { JSX, ReactNode } from 'react'
 import { isBundlePath, isDocumentPath } from '../domain/bundle'
 import { recentDatasetLabel } from '../hooks/useRecentDatasets'
+import { WelcomeTip } from './WelcomeTip'
 
 // Shown in place of the workbench whenever no dataset is open: at launch
 // (unless the last dataset is reopened, as VS Code does with its last
@@ -131,6 +132,8 @@ export function WelcomeScreen({
                 />
               ) : null}
             </div>
+            {/* Under Start, not the page: a long Recent list would push it off screen. */}
+            <WelcomeTip />
           </section>
 
           <section aria-labelledby="nv-welcome-recent">
