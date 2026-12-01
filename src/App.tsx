@@ -171,7 +171,11 @@ import {
   outputArtifacts,
 } from './domain/neuroflowClient'
 import { onFilesOpened, takeOpenedFile } from './domain/openedFiles'
-import { groupOverlaysByRun, type RunTag } from './domain/overlayRuns'
+import {
+  groupOverlaysByRun,
+  type RunTag,
+  supersededRunOverlays,
+} from './domain/overlayRuns'
 import type { BatchTarget } from './domain/pipelineTargets'
 import { readMaskFile } from './domain/saveFile'
 import { DEFAULT_RENDER_SHADING, type RenderShading } from './domain/shading'
@@ -1131,6 +1135,7 @@ export function App(): JSX.Element {
   ): Promise<string[]> {
     if (!isShown) return []
     const reveal: string[] = []
+    const loaded = new Set<string>()
     for (const { path, type } of outputArtifacts(structured)) {
       // Only masks/label maps overlay cleanly; a colour-mapped intensity volume over the base bands like ringing.
       const isMask = type === 'neuro:mask'
@@ -1151,10 +1156,25 @@ export function App(): JSX.Element {
           }))
         }
         setNeuroflowRuns((runs) => ({ ...runs, [id]: tag }))
+        loaded.add(id)
       } catch (error) {
         setStatus(String(error))
         reveal.push(path)
       }
+    }
+    // A rerun of the same workflow on the same target replaces its overlays (#67).
+    const superseded = supersededRunOverlays(neuroflowRuns, tag.source, loaded)
+    if (superseded.length > 0) {
+      setOverlayIds((current) => {
+        const next = new Set(current)
+        for (const id of superseded) next.delete(id)
+        return next
+      })
+      setNeuroflowRuns((runs) => {
+        const next = { ...runs }
+        for (const id of superseded) delete next[id]
+        return next
+      })
     }
     return reveal
   }
