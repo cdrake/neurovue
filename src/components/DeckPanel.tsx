@@ -6,6 +6,7 @@ import {
   GalleryVerticalEnd,
   Play,
   Plus,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
@@ -145,11 +146,14 @@ export function PresentBar({
   current,
   onShow,
   onExit,
+  onTogglePanel,
 }: {
   steps: readonly DeckStep[]
   current: number
   onShow: (index: number) => void
   onExit: () => void
+  /** Phones only: the collapsed controls drawer has no strip to open it from. */
+  onTogglePanel: () => void
 }): JSX.Element {
   const step = steps[current]
   const go = (by: number) => {
@@ -204,6 +208,14 @@ export function PresentBar({
         type="button"
       >
         <ChevronRight size={20} />
+      </button>
+      <button
+        aria-label="Controls panel"
+        className="nv-mobile-only"
+        onClick={onTogglePanel}
+        type="button"
+      >
+        <SlidersHorizontal size={20} />
       </button>
       <button aria-label="Exit present mode" onClick={onExit} type="button">
         <X size={20} />

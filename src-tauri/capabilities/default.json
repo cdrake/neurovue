@@ -5,6 +5,7 @@
   "windows": ["main", "viewer-*"],
   "permissions": [
     "core:default",
+    "core:window:allow-set-fullscreen",
     "dialog:allow-ask",
     "dialog:allow-open",
     "dialog:allow-save",
