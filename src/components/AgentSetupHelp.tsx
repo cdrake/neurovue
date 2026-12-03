@@ -19,7 +19,7 @@ export function agentClients(url: string): Client[] {
     },
     {
       title: 'Claude desktop',
-      note: 'Add to ~/Library/Application Support/Claude/claude_desktop_config.json, then quit and reopen Claude:',
+      note: 'Add to claude_desktop_config.json (Mac: ~/Library/Application Support/Claude/; Windows: %APPDATA%\\Claude\\), then quit and reopen Claude:',
       snippet: JSON.stringify(
         {
           mcpServers: {
@@ -39,6 +39,8 @@ export function agentClients(url: string): Client[] {
 function serverState(status: AgentServerStatus | null): string {
   if (!status?.enabled) return 'Off. Turn on View → Allow AI Agents first.'
   if (status.error) return `On, but not running: ${status.error}`
+  if (status.port !== status.preferredPort)
+    return `On. Port ${status.preferredPort} was in use, so it moved to ${status.port}: update agents set up for ${status.preferredPort}.`
   return 'On. Start NeuroVue before the agent, or restart the agent.'
 }
 

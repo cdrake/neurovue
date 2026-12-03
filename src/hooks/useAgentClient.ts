@@ -14,6 +14,8 @@ import type { VolumeFilterValues } from './useVolumeFilters'
 export interface AgentServerStatus {
   enabled: boolean
   port: number
+  /** The port asked for; `port` differs when that one was taken. */
+  preferredPort: number
   /** Why the server is not running although enabled. */
   error: string | null
 }

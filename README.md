@@ -183,7 +183,8 @@ Set `CODEX_HOME` to write a different Codex profile.
 
 **Claude desktop** reaches local servers through
 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). Add to
-`~/Library/Application Support/Claude/claude_desktop_config.json`, then quit
+`~/Library/Application Support/Claude/claude_desktop_config.json` (Windows:
+`%APPDATA%\Claude\claude_desktop_config.json`), then quit
 and reopen Claude:
 
 ```json
@@ -197,7 +198,8 @@ and reopen Claude:
 }
 ```
 
-Use port 4243 to drive a dev build.
+Use port 4243 to drive a dev build. If the port is taken, NeuroVue moves to
+the next free one (up to 9 above) and Help → Connect AI Agents… shows it.
 
 The server is `mcp-server/main.ts`: the NiiVue tools from
 [`@niivue/nv-mcp`](https://www.npmjs.com/package/@niivue/nv-mcp), which the
