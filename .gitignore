@@ -7,3 +7,4 @@ src-tauri/binaries
 *.log
 dist-web
 dist-pkg
+public/notices.txt

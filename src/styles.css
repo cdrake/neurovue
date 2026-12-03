@@ -3539,6 +3539,28 @@ button {
   white-space: pre;
 }
 
+/* Acknowledgements: the build's third-party notices, wide enough for license text. */
+.nv-notices {
+  width: min(720px, calc(100vw - 32px));
+}
+
+/* The header stays put while the long text scrolls. */
+.nv-notices[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.nv-notices pre {
+  margin: 12px 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.6875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  min-height: 0;
+  overflow: auto;
+}
+
 /* Help → Connect AI Agents: copyable setup snippets. */
 .nv-agent-setup code,
 .nv-agent-setup pre {

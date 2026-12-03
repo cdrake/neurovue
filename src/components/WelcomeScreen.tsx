@@ -35,6 +35,7 @@ export function WelcomeScreen({
   onReopenLastChange,
   onReceive,
   onClearStoredData,
+  onShowNotices,
 }: {
   busy: boolean
   /** Set while starting up or reopening: what the app is waiting on. */
@@ -55,6 +56,7 @@ export function WelcomeScreen({
   onReceive?: () => void
   /** Absent where NeuroVue keeps no files of its own (the web build). */
   onClearStoredData?: () => void
+  onShowNotices: () => void
 }): JSX.Element {
   if (openingLabel !== null) {
     return (
@@ -207,6 +209,13 @@ export function WelcomeScreen({
         >
           Privacy policy
         </a>
+        <button
+          className="nv-welcome-clear"
+          onClick={onShowNotices}
+          type="button"
+        >
+          Acknowledgements
+        </button>
       </div>
     </section>
   )

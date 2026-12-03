@@ -66,6 +66,7 @@ import {
   useState,
 } from 'react'
 import neurovueIconUrl from '../src-tauri/icons/neurovue-icon.svg?url'
+import { Acknowledgements } from './components/Acknowledgements'
 import { AgentSetupHelp } from './components/AgentSetupHelp'
 import {
   ControlsHelp,
@@ -1529,6 +1530,7 @@ export function App(): JSX.Element {
   useExpressMenuLabel(isExpress)
   const [isControlsHelpOpen, setIsControlsHelpOpen] = useState(false)
   const [isAgentSetupOpen, setIsAgentSetupOpen] = useState(false)
+  const [isNoticesOpen, setIsNoticesOpen] = useState(false)
   useControlsHelpKey(() => setIsControlsHelpOpen((open) => !open))
   useRecentMenu(recentDatasets)
   useNativeMenu({
@@ -1555,6 +1557,7 @@ export function App(): JSX.Element {
     'clear-recent': clearRecents,
     controls: () => setIsControlsHelpOpen(true),
     'agent-setup': () => setIsAgentSetupOpen(true),
+    notices: () => setIsNoticesOpen(true),
     'open-recent': (path) => void openRecentEntry(path),
   })
 
@@ -2574,6 +2577,10 @@ export function App(): JSX.Element {
         onClose={() => setIsAgentSetupOpen(false)}
         status={agent.status}
       />
+      <Acknowledgements
+        open={isNoticesOpen}
+        onClose={() => setIsNoticesOpen(false)}
+      />
 
       {showWelcome ? (
         <WelcomeScreen
@@ -2590,6 +2597,7 @@ export function App(): JSX.Element {
           onOpenRecent={(path) => void openRecentEntry(path)}
           onOpenSample={samplePath ? () => void openSampleDataset() : null}
           onRemoveRecent={removeRecent}
+          onShowNotices={() => setIsNoticesOpen(true)}
           onReopenLastChange={setReopenLast}
           onClearStoredData={
             isTauri() ? () => void clearStoredFiles() : undefined
