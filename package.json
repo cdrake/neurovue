@@ -5,11 +5,11 @@
   "license": "BSD-2-Clause",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5175 --strictPort",
+    "dev": "node scripts/notices.cjs && vite --host 127.0.0.1 --port 5175 --strictPort",
     "ensure-niimath": "node scripts/ensure-niimath.cjs",
     "build-quicklook": "sh scripts/build-quicklook.sh",
     "build-mcp-server": "node scripts/build-mcp-server.cjs",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/notices.cjs && tsc --noEmit && vite build",
     "build:web": "tsc --noEmit && vite build --mode web",
     "typecheck": "tsc --noEmit && tsc --noEmit -p mcp-server",
     "lint": "biome check .",

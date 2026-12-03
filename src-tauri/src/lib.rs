@@ -72,6 +72,8 @@ const MENU_CONTROLS: &str = "help-controls";
 #[cfg(desktop)]
 const MENU_AGENT_SETUP: &str = "help-agent-setup";
 #[cfg(desktop)]
+const MENU_NOTICES: &str = "help-notices";
+#[cfg(desktop)]
 const MENU_PRIVACY: &str = "privacy-policy";
 const PRIVACY_POLICY_URL: &str = "https://cdrake.github.io/neurovue/privacy";
 
@@ -827,6 +829,13 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         None::<&str>,
     )?;
     let privacy = MenuItem::with_id(handle, MENU_PRIVACY, "Privacy Policy", true, None::<&str>)?;
+    let notices = MenuItem::with_id(
+        handle,
+        MENU_NOTICES,
+        "Acknowledgements",
+        true,
+        None::<&str>,
+    )?;
     let existing_help = menu.items()?.into_iter().find_map(|item| {
         item.as_submenu()
             .filter(|submenu| submenu.text().is_ok_and(|text| text == "Help"))
@@ -835,13 +844,13 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
     match existing_help {
         Some(help_menu) => {
             help_menu.prepend_items(&[&controls, &agent_setup])?;
-            help_menu.append(&privacy)?;
+            help_menu.append_items(&[&notices, &privacy])?;
         }
         None => menu.append(&Submenu::with_items(
             handle,
             "Help",
             true,
-            &[&controls, &agent_setup, &privacy],
+            &[&controls, &agent_setup, &notices, &privacy],
         )?)?,
     }
     Ok(menu)
