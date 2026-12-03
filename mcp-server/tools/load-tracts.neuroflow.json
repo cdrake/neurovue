@@ -65,7 +65,7 @@
             "contains": "outside the folders agents may open"
           },
           "meaning": "The path resolves, after following symlinks, outside the folders NeuroVue lets agents open.",
-          "remedy": "Ask the person to add the folder to \"roots\" in NeuroVue's mcp.json, or to open the file themselves. Retrying with the same path will not help.",
+          "remedy": "Ask the person to add the folder in NeuroVue (View > Agent Folders…), or to open the file themselves. Retrying with the same path will not help.",
           "retry": "never"
         },
         {
