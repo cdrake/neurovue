@@ -66,6 +66,7 @@ import {
   useState,
 } from 'react'
 import neurovueIconUrl from '../src-tauri/icons/neurovue-icon.svg?url'
+import { AgentSetupHelp } from './components/AgentSetupHelp'
 import {
   ControlsHelp,
   useControlsHelpKey,
@@ -1527,6 +1528,7 @@ export function App(): JSX.Element {
 
   useExpressMenuLabel(isExpress)
   const [isControlsHelpOpen, setIsControlsHelpOpen] = useState(false)
+  const [isAgentSetupOpen, setIsAgentSetupOpen] = useState(false)
   useControlsHelpKey(() => setIsControlsHelpOpen((open) => !open))
   useRecentMenu(recentDatasets)
   useNativeMenu({
@@ -1552,6 +1554,7 @@ export function App(): JSX.Element {
     'clear-all': clearAll,
     'clear-recent': clearRecents,
     controls: () => setIsControlsHelpOpen(true),
+    'agent-setup': () => setIsAgentSetupOpen(true),
     'open-recent': (path) => void openRecentEntry(path),
   })
 
@@ -2565,6 +2568,11 @@ export function App(): JSX.Element {
       <ControlsHelp
         open={isControlsHelpOpen}
         onClose={() => setIsControlsHelpOpen(false)}
+      />
+      <AgentSetupHelp
+        open={isAgentSetupOpen}
+        onClose={() => setIsAgentSetupOpen(false)}
+        status={agent.status}
       />
 
       {showWelcome ? (

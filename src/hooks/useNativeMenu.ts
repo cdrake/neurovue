@@ -16,6 +16,7 @@ export type NativeMenuAction =
   | 'clear-all'
   | 'clear-recent'
   | 'controls'
+  | 'agent-setup'
 
 export type NativeMenuHandlers = Record<
   NativeMenuAction,

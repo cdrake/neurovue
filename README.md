@@ -156,7 +156,8 @@ as "<Mac name> (dev)". Set `NEUROVUE_MCP_PORT` to move either. It
 is off by default: while it runs, any program on this machine can drive
 NeuroVue and open files through it. The choice persists across launches.
 
-Connect a client to it. Start NeuroVue first; a client that connects while
+Connect a client to it; Help → Connect AI Agents… in the app shows the
+same setup with copy buttons. Start NeuroVue first; a client that connects while
 the server is off shows it as failed until you restart the client.
 
 **Claude Code:**

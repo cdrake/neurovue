@@ -3539,6 +3539,32 @@ button {
   white-space: pre;
 }
 
+/* Help → Connect AI Agents: copyable setup snippets. */
+.nv-agent-setup code,
+.nv-agent-setup pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+}
+
+.nv-agent-snippet {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.nv-agent-snippet pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+  user-select: text;
+}
+
 /* Touch: Apple's 44 pt minimum hit target for every HTML control. */
 @media (pointer: coarse) {
   button,
