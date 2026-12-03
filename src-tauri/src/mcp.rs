@@ -18,6 +18,7 @@ use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 pub(crate) const MENU_ALLOW_AGENTS: &str = "mcp-allow-agents";
+pub(crate) const MENU_AGENT_FOLDERS: &str = "mcp-agent-folders";
 const STATUS_EVENT: &str = "neurovue-mcp";
 // Dev builds take the next port, so one can run beside the installed app.
 const DEFAULT_PORT: u16 = if cfg!(debug_assertions) { 4243 } else { 4242 };
@@ -90,14 +91,20 @@ pub(crate) fn allowed_roots<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
 }
 
 fn save_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
+    save(
+        app,
+        McpPrefs {
+            enabled,
+            ..prefs(app)
+        },
+    );
+}
+
+fn save<R: Runtime>(app: &AppHandle<R>, prefs: McpPrefs) {
     let Some(path) = prefs_path(app) else { return };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let prefs = McpPrefs {
-        enabled,
-        ..prefs(app)
-    };
     if let Ok(bytes) = serde_json::to_vec_pretty(&prefs) {
         if let Err(error) = std::fs::write(&path, bytes) {
             eprintln!("NeuroVue: couldn't save {}: {error}", path.display());
@@ -152,6 +159,10 @@ fn start<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     if child.is_none() {
+        #[cfg(target_os = "macos")]
+        for root in &prefs(app).roots {
+            crate::bookmarks::reopen(crate::bookmarks::AGENT_FOLDERS, root);
+        }
         spawn(app, &mut child, preferred_port());
     }
 }
@@ -297,6 +308,67 @@ pub(crate) fn confirm_enable<R: Runtime>(app: &AppHandle<R>) {
         });
 }
 
+/// View → Agent Folders…: shows the folders agents may open files from, and
+/// adds one (through the picker, which the sandbox needs) or removes them all.
+pub(crate) fn edit_folders<R: Runtime>(app: &AppHandle<R>) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
+    const ADD: &str = "Add Folder…";
+    const REMOVE_ALL: &str = "Remove All";
+    let configured = !prefs(app).roots.is_empty();
+    let listed: Vec<String> = allowed_roots(app)
+        .iter()
+        .map(|root| root.display().to_string())
+        .collect();
+    let default_note = if configured { "" } else { "\n\n(the default)" };
+    let app_handle = app.clone();
+    app.dialog()
+        .message(format!(
+            "AI agents may open files in:\n\n{}{default_note}",
+            listed.join("\n")
+        ))
+        .title("Agent Folders")
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            ADD.into(),
+            REMOVE_ALL.into(),
+            "Done".into(),
+        ))
+        .show_with_result(move |result| match result {
+            MessageDialogResult::Custom(label) if label == ADD => {
+                let picker_app = app_handle.clone();
+                app_handle.dialog().file().pick_folder(move |folder| {
+                    if let Some(path) = folder.and_then(|folder| folder.into_path().ok()) {
+                        add_root(&picker_app, path);
+                    }
+                });
+            }
+            MessageDialogResult::Custom(label) if label == REMOVE_ALL => {
+                set_roots(&app_handle, Vec::new())
+            }
+            _ => {}
+        });
+}
+
+fn add_root<R: Runtime>(app: &AppHandle<R>, path: PathBuf) {
+    #[cfg(target_os = "macos")]
+    crate::bookmarks::remember(crate::bookmarks::AGENT_FOLDERS, &path);
+    let mut roots = prefs(app).roots;
+    if !roots.contains(&path) {
+        roots.push(path);
+    }
+    set_roots(app, roots);
+}
+
+/// Saves `roots` and restarts a running server, which lists them to agents.
+fn set_roots<R: Runtime>(app: &AppHandle<R>, roots: Vec<PathBuf>) {
+    let enabled = is_enabled(app);
+    save(app, McpPrefs { enabled, roots });
+    if enabled {
+        stop(app);
+        start(app);
+        let _ = app.emit(STATUS_EVENT, status(app));
+    }
+}
+
 #[tauri::command]
 pub(crate) fn mcp_status(app: AppHandle) -> McpStatus {
     status(&app)
@@ -330,7 +402,7 @@ pub(crate) fn resolve_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf
         .map(|root| root.display().to_string())
         .collect();
     Err(format!(
-        "{} is outside the folders agents may open ({}); the person can add a folder to \"roots\" in NeuroVue's mcp.json.",
+        "{} is outside the folders agents may open ({}); the person can add one in NeuroVue under View > Agent Folders.",
         path.display(),
         names.join(", ")
     ))

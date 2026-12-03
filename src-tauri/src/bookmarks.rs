@@ -1,6 +1,7 @@
 //! Mac App Store sandbox: a picked file or folder is readable only until quit.
-//! A security-scoped bookmark per opened dataset lets a recent reopen after
-//! relaunch without picking it again. Outside the sandbox this is a no-op.
+//! A security-scoped bookmark lets it reopen after relaunch without picking it
+//! again: opened datasets (recents) and agent folders. Outside the sandbox
+//! this is a no-op.
 use objc2::runtime::Bool;
 use objc2_foundation::{
     NSData, NSString, NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, NSURL,
@@ -9,6 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const MAX_BOOKMARKS: usize = 32;
+/// Opened datasets, so recents reopen.
+pub const RECENTS: &str = "bookmarks.json";
+/// Folders granted to agents; kept apart so recents never evict them.
+pub const AGENT_FOLDERS: &str = "agent-folders.json";
 
 #[derive(Serialize, Deserialize)]
 struct Bookmark {
@@ -20,12 +25,12 @@ fn sandboxed() -> bool {
     std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some()
 }
 
-fn store() -> PathBuf {
-    crate::volumetric_server::data_root().join("bookmarks.json")
+fn store(name: &str) -> PathBuf {
+    crate::volumetric_server::data_root().join(name)
 }
 
-fn load() -> Vec<Bookmark> {
-    std::fs::read(store())
+fn load(name: &str) -> Vec<Bookmark> {
+    std::fs::read(store(name))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
@@ -45,13 +50,13 @@ fn file_url(path: &Path) -> objc2::rc::Retained<NSURL> {
 
 /// Regains sandbox access to `path` from its bookmark, if it has one. Access
 /// is held until quit: datasets are read lazily for as long as they're open.
-pub fn reopen(path: &Path) {
+pub fn reopen(name: &str, path: &Path) {
     use base64::Engine;
     if !sandboxed() {
         return;
     }
     let key = path.to_string_lossy();
-    let Some(bookmark) = load().into_iter().find(|b| b.path == key) else {
+    let Some(bookmark) = load(name).into_iter().find(|b| b.path == key) else {
         return;
     };
     let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&bookmark.data) else {
@@ -74,7 +79,7 @@ pub fn reopen(path: &Path) {
 }
 
 /// Bookmarks `path` after it opened, while the sandbox still grants it.
-pub fn remember(path: &Path) {
+pub fn remember(name: &str, path: &Path) {
     use base64::Engine;
     if !sandboxed() {
         return;
@@ -89,9 +94,9 @@ pub fn remember(path: &Path) {
         return;
     };
     let data = base64::engine::general_purpose::STANDARD.encode(data.to_vec());
-    let bookmarks = upsert(load(), path.to_string_lossy().into_owned(), data);
+    let bookmarks = upsert(load(name), path.to_string_lossy().into_owned(), data);
     if let Ok(json) = serde_json::to_vec(&bookmarks) {
-        let _ = std::fs::write(store(), json);
+        let _ = std::fs::write(store(name), json);
     }
 }
 

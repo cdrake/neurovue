@@ -84,8 +84,11 @@ attaching a client.
     a hidden one.
   - It is also the **security gate**: every path from an agent goes through
     `agent_resolve_path`. The path must be absolute and, after symlinks are
-    resolved, must fall inside an allowed root: `roots` in `mcp.json`, or the
-    home folder when none are set (NeuroFlow RFC 0009 §5.4). Paths the person
+    resolved, must fall inside an allowed root: `roots` in `mcp.json`, set
+    with View ▸ Agent Folders…, or the home folder when none are set
+    (NeuroFlow RFC 0009 §5.4). In the Mac App Store sandbox the home folder is
+    the app's container, so agents reach a folder only after it's added there;
+    a security-scoped bookmark keeps it readable across launches. Paths the person
     picks in the native dialogs skip this check.
 
 ## How a call flows
@@ -143,7 +146,8 @@ locally installed `neuroflow-mcp`. Nothing is bundled.
 - **Data roots**: `--data-root` is passed once per entry in `mcp.json`'s
   `roots` (home folder when unset), so agents and pipelines see the same
   folders. A target outside them is rejected before it runs.
-- **Changing settings**: edits to `mcp.json` roots or `neuroflow.json` take
+- **Changing settings**: View ▸ Agent Folders… restarts the agent server
+  itself. Hand edits to `mcp.json` roots or `neuroflow.json` take
   effect after Restart in the Pipelines view (or relaunching the app).
 - **Run records**: `~/.neuroflow/runs/<runId>/` (`run.json`, params, logs).
 - **Pipelines view**: the Dataset | Pipelines switch at the top of the left
