@@ -3597,8 +3597,48 @@ button {
   font-size: max(16px, 0.8125rem);
 }
 
+.nv-shape-menu-row {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.nv-shape-menu .nv-shape-menu-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.nv-shape-menu .nv-shape-menu-size {
+  flex: 1;
+  text-align: center;
+}
+
+.nv-shape-menu .nv-shape-menu-swatch[aria-pressed="true"] {
+  /* Inset: the fieldset clips anything drawn outside the swatch. */
+  box-shadow:
+    inset 0 0 0 2px #f4f1e8,
+    inset 0 0 0 4px #12130f;
+}
+
+.nv-shape-menu .nv-shape-menu-size[aria-pressed="true"] {
+  background: #1c1d18;
+  color: var(--amber);
+}
+
 @media (pointer: coarse) {
   .nv-shape-menu input {
+    min-height: 44px;
+  }
+
+  /* 7 x 44 px of swatches still fits a 375 pt iPhone. */
+  .nv-shape-menu .nv-shape-menu-swatch,
+  .nv-shape-menu .nv-shape-menu-size {
+    min-width: 44px;
     min-height: 44px;
   }
 }

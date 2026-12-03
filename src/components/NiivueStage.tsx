@@ -440,6 +440,11 @@ interface NiiVueLike {
     opts?: { accept?: (annotation: VectorAnnotation) => boolean },
   ): { annotation: VectorAnnotation } | null
   setAnnotationText?(id: string, text: string): void
+  replaceAnnotations?(
+    ids: readonly string[],
+    added: readonly VectorAnnotation[],
+    isUndoable?: boolean,
+  ): void
   removeAnnotation?(id: string): void
   annotationUndo?(): void
   annotationRedo?(): void
@@ -614,6 +619,16 @@ const DRAW_LABEL_COLORMAP: ColorMap = {
   A: [0, 255, 255, 255, 255, 255, 255, 255],
   I: [0, 1, 2, 3, 4, 5, 6, 7],
   labels: ['', ...DRAW_COLORS.map((color) => color.name)],
+}
+
+/** A pen colour as a shape's style. */
+function penStyle(
+  label: number,
+): Pick<VectorAnnotation['style'], 'fillColor' | 'strokeColor'> {
+  const r = DRAW_LABEL_COLORMAP.R[label] / 255
+  const g = DRAW_LABEL_COLORMAP.G[label] / 255
+  const b = DRAW_LABEL_COLORMAP.B[label] / 255
+  return { fillColor: [r, g, b, 0], strokeColor: [r, g, b, 1] }
 }
 
 // Brush widths in voxels; a pencil varies each with pressure and tilt.
@@ -1406,19 +1421,10 @@ export function NiivueStage({
     const nv = nvRef.current
     if (!nv) return
     if (isShapesActive) {
-      const rgb = [
-        DRAW_LABEL_COLORMAP.R[penValue],
-        DRAW_LABEL_COLORMAP.G[penValue],
-        DRAW_LABEL_COLORMAP.B[penValue],
-      ].map((channel) => channel / 255)
       nv.annotationTool = shapeTool
       nv.annotationActiveGroup = 'shape'
       nv.annotationActiveLabel = penValue
-      nv.annotationStyle = {
-        fillColor: [...rgb, 0],
-        strokeColor: [...rgb, 1],
-        strokeWidth: 2,
-      }
+      nv.annotationStyle = { ...penStyle(penValue), strokeWidth: 2 }
     } else if (isMeasureActive) {
       nv.annotationTool = measureTool
       nv.annotationActiveGroup = 'measure'
@@ -1471,6 +1477,8 @@ export function NiivueStage({
     text: string
     area: string | null
     isText: boolean
+    label: number
+    textScale: number
   } | null>(null)
   const closeShapeMenu = useCallback(() => setShapeMenu(null), [])
   // An emptied label goes back to the area.
@@ -1484,6 +1492,30 @@ export function NiivueStage({
       setShapeMenu(null)
     },
     [shapeMenu],
+  )
+  // A text box's colour and size apply at once, as one undo step.
+  const restyleText = useCallback(
+    (patch: { label?: number; textScale?: number }) => {
+      const nv = nvRef.current
+      const annotation = nv?.annotations?.find((a) => a.id === shapeMenu?.id)
+      if (!nv || !annotation) return
+      const label = patch.label ?? annotation.label
+      const textScale = patch.textScale ?? annotation.textScale ?? 1
+      nv.replaceAnnotations?.(
+        [annotation.id],
+        [
+          {
+            ...annotation,
+            label,
+            textScale,
+            style: { ...annotation.style, ...penStyle(label) },
+          },
+        ],
+        true,
+      )
+      setShapeMenu((menu) => menu && { ...menu, label, textScale })
+    },
+    [shapeMenu?.id],
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion attaches to a fresh instance.
   useEffect(() => {
@@ -1513,6 +1545,8 @@ export function NiivueStage({
           ? areaLabel(annotation, volume, nv.annotationAreaIsGeometric)
           : null,
         isText: annotation.shape?.type === 'text',
+        label: annotation.label,
+        textScale: annotation.textScale ?? 1,
       })
     }
     // A placed text box opens its editor where it was released.
@@ -1533,6 +1567,8 @@ export function NiivueStage({
         text: annotation.text ?? '',
         area: null,
         isText: true,
+        label: annotation.label,
+        textScale: annotation.textScale ?? 1,
       })
     }
     function onDown(event: PointerEvent): void {
@@ -2718,6 +2754,10 @@ export function NiivueStage({
           text={shapeMenu.text}
           area={shapeMenu.area}
           isText={shapeMenu.isText}
+          colors={DRAW_COLORS}
+          label={shapeMenu.label}
+          textScale={shapeMenu.textScale}
+          onRestyle={restyleText}
           onSave={saveShapeLabel}
           onClose={closeShapeMenu}
         />
