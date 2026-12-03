@@ -6,6 +6,8 @@ interface ShapeLabelMenuProps {
   y: number
   text: string
   area: string | null
+  // A text box opens straight to its text: it has nothing else to pick.
+  isText: boolean
   onSave(text: string): void
   onClose(): void
 }
@@ -16,10 +18,11 @@ export function ShapeLabelMenu({
   y,
   text,
   area,
+  isText,
   onSave,
   onClose,
 }: ShapeLabelMenuProps): JSX.Element {
-  const [isEditing, setIsEditing] = useState(false)
+  const [isEditing, setIsEditing] = useState(isText)
   const [at, setAt] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -64,9 +67,9 @@ export function ShapeLabelMenu({
         >
           <input
             ref={inputRef}
-            aria-label="Label"
+            aria-label={isText ? 'Text' : 'Label'}
             defaultValue={text}
-            placeholder={area ?? 'Label'}
+            placeholder={area ?? (isText ? 'Text' : 'Label')}
             // biome-ignore lint/a11y/noAutofocus: the field is what was asked for.
             autoFocus
             onKeyDown={(event) => {

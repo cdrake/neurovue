@@ -639,6 +639,7 @@ const SHAPE_TOOLS = [
   { id: 'arrow', label: 'Arrow' },
   { id: 'spline', label: 'Spline' },
   { id: 'livewire', label: 'Livewire' },
+  { id: 'text', label: 'Text' },
 ] as const
 const MEASURE_TOOLS = [
   { id: 'measureLine', label: 'Line' },
@@ -1469,6 +1470,7 @@ export function NiivueStage({
     y: number
     text: string
     area: string | null
+    isText: boolean
   } | null>(null)
   const closeShapeMenu = useCallback(() => setShapeMenu(null), [])
   // An emptied label goes back to the area.
@@ -1483,6 +1485,7 @@ export function NiivueStage({
     },
     [shapeMenu],
   )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion attaches to a fresh instance.
   useEffect(() => {
     const stage = stageRef.current
     setShapeMenu(null)
@@ -1509,6 +1512,27 @@ export function NiivueStage({
         area: volume
           ? areaLabel(annotation, volume, nv.annotationAreaIsGeometric)
           : null,
+        isText: annotation.shape?.type === 'text',
+      })
+    }
+    // A placed text box opens its editor where it was released.
+    let lastUp = { x: 0, y: 0 }
+    function onAnnotationChanged(
+      event: CustomEvent<AnnotationChangedDetail>,
+    ): void {
+      if (event.detail.action !== 'draw' || !stage) return
+      const annotation = nvRef.current?.annotations?.find(
+        (a) => event.detail.added.includes(a.id) && a.shape?.type === 'text',
+      )
+      if (!annotation) return
+      const box = stage.getBoundingClientRect()
+      setShapeMenu({
+        id: annotation.id,
+        x: lastUp.x - box.left,
+        y: lastUp.y - box.top,
+        text: annotation.text ?? '',
+        area: null,
+        isText: true,
       })
     }
     function onDown(event: PointerEvent): void {
@@ -1531,6 +1555,7 @@ export function NiivueStage({
       press = null
     }
     function onUp(event: PointerEvent): void {
+      lastUp = { x: event.clientX, y: event.clientY }
       const start = press
       press = null
       window.clearTimeout(timer)
@@ -1539,6 +1564,8 @@ export function NiivueStage({
           open(event.clientX, event.clientY)
     }
     const options = { capture: true }
+    const nv = nvRef.current
+    nv?.addEventListener?.('annotationChanged', onAnnotationChanged)
     stage.addEventListener('pointerdown', onDown, options)
     window.addEventListener('pointermove', onMove, options)
     window.addEventListener('pointerup', onUp, options)
@@ -1549,8 +1576,9 @@ export function NiivueStage({
       window.removeEventListener('pointermove', onMove, options)
       window.removeEventListener('pointerup', onUp, options)
       window.removeEventListener('pointercancel', onUp, options)
+      nv?.removeEventListener?.('annotationChanged', onAnnotationChanged)
     }
-  }, [isShapesActive])
+  }, [isShapesActive, loadedVersion])
 
   // Once per instance and display, so an agent's later ruler settings stick.
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
@@ -2689,6 +2717,7 @@ export function NiivueStage({
           y={shapeMenu.y}
           text={shapeMenu.text}
           area={shapeMenu.area}
+          isText={shapeMenu.isText}
           onSave={saveShapeLabel}
           onClose={closeShapeMenu}
         />
