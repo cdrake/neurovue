@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, MenuItemKind};
@@ -21,12 +21,18 @@ pub(crate) const MENU_ALLOW_AGENTS: &str = "mcp-allow-agents";
 const STATUS_EVENT: &str = "neurovue-mcp";
 // Dev builds take the next port, so one can run beside the installed app.
 const DEFAULT_PORT: u16 = if cfg!(debug_assertions) { 4243 } else { 4242 };
+// When the preferred port is taken, try the next ones (4242 → 4251).
+const PORT_ATTEMPTS: u16 = 10;
+// The sidecar's exit code for "port in use" (mcp-server/main.ts).
+const EXIT_PORT_BUSY: i32 = 98;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct McpStatus {
     enabled: bool,
     port: u16,
+    /// The port asked for; `port` differs when that one was taken.
+    preferred_port: u16,
     /// Why the server isn't running although enabled.
     error: Option<String>,
 }
@@ -37,6 +43,8 @@ pub(crate) struct McpState {
     error: Mutex<Option<String>>,
     /// Counts starts, so a watcher left from an earlier start stands down.
     generation: AtomicU64,
+    /// The port the server was last started on; 0 before the first start.
+    port: AtomicU16,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -47,7 +55,7 @@ struct McpPrefs {
     roots: Vec<PathBuf>,
 }
 
-fn port() -> u16 {
+fn preferred_port() -> u16 {
     std::env::var("NEUROVUE_MCP_PORT")
         .ok()
         .and_then(|value| value.parse().ok())
@@ -99,9 +107,14 @@ fn save_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
 
 fn status<R: Runtime>(app: &AppHandle<R>) -> McpStatus {
     let state = app.state::<McpState>();
+    let preferred_port = preferred_port();
     McpStatus {
         enabled: is_enabled(app),
-        port: port(),
+        port: match state.port.load(Ordering::SeqCst) {
+            0 => preferred_port,
+            port => port,
+        },
+        preferred_port,
         error: state.error.lock().ok().and_then(|error| error.clone()),
     }
 }
@@ -138,13 +151,30 @@ fn start<R: Runtime>(app: &AppHandle<R>) {
     let Ok(mut child) = state.child.lock() else {
         return;
     };
-    if child.is_some() {
-        return;
+    if child.is_none() {
+        spawn(app, &mut child, preferred_port());
     }
+}
+
+/// Starts the sidecar on `port`; the caller holds the child lock, so a
+/// concurrent `stop` sees (and kills) whatever this starts.
+fn spawn<R: Runtime>(app: &AppHandle<R>, child: &mut Option<Child>, port: u16) {
+    let state = app.state::<McpState>();
+    state.port.store(port, Ordering::SeqCst);
     let roots = std::env::join_paths(allowed_roots(app)).unwrap_or_default();
     let spawned = crate::niimath::sidecar_binary("neurovue-mcp").and_then(|program| {
         Command::new(program)
-            .env("NEUROVUE_MCP_PORT", port().to_string())
+            .env("NEUROVUE_MCP_PORT", port.to_string())
+            // Only the preferred port is worth waiting for: a NeuroVue that
+            // just quit frees it within seconds; a fallback is either free or not.
+            .env(
+                "NEUROVUE_MCP_BIND_WAIT_MS",
+                if port == preferred_port() {
+                    "5000"
+                } else {
+                    "0"
+                },
+            )
             .env("NEUROVUE_MCP_ROOTS", roots)
             .env("NEUROVUE_PARENT_PID", std::process::id().to_string())
             .env("NEUROVUE_VERSION", app.package_info().version.to_string())
@@ -155,7 +185,7 @@ fn start<R: Runtime>(app: &AppHandle<R>) {
         Ok(process) => {
             *child = Some(process);
             let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
-            watch(app.clone(), generation);
+            watch(app.clone(), generation, port);
             None
         }
         Err(error) => {
@@ -170,7 +200,7 @@ fn start<R: Runtime>(app: &AppHandle<R>) {
 
 /// Notices the server exiting on its own (its port taken, a crash) and tells
 /// every window, which then stops trying to reach it.
-fn watch<R: Runtime>(app: AppHandle<R>, generation: u64) {
+fn watch<R: Runtime>(app: AppHandle<R>, generation: u64, port: u16) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
         let state = app.state::<McpState>();
@@ -187,6 +217,14 @@ fn watch<R: Runtime>(app: AppHandle<R>, generation: u64) {
             match process.try_wait() {
                 Ok(Some(exit)) => {
                     child.take();
+                    let busy = exit.code() == Some(EXIT_PORT_BUSY);
+                    if busy && port + 1 < preferred_port().saturating_add(PORT_ATTEMPTS) {
+                        eprintln!("NeuroVue: agent port {port} is in use; trying {}", port + 1);
+                        spawn(&app, &mut child, port + 1);
+                        drop(child);
+                        let _ = app.emit(STATUS_EVENT, status(&app));
+                        return;
+                    }
                     Some(exit)
                 }
                 _ => None,
@@ -194,8 +232,7 @@ fn watch<R: Runtime>(app: AppHandle<R>, generation: u64) {
         };
         if let Some(exit) = exited {
             let message = format!(
-                "The agent server stopped ({exit}); port {} may be in use by another program.",
-                port()
+                "The agent server stopped ({exit}); port {port} may be in use by another program."
             );
             eprintln!("NeuroVue: {message}");
             if let Ok(mut error) = state.error.lock() {

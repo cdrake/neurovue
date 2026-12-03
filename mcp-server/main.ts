@@ -345,7 +345,7 @@ const options = {
 
 // A NeuroVue that just quit (or crashed) leaves its server holding the port
 // for up to two seconds, until that server notices its parent is gone.
-const BIND_WAIT_MS = 5000
+const BIND_WAIT_MS = Number(process.env.NEUROVUE_MCP_BIND_WAIT_MS ?? 5000)
 const bindUntil = Date.now() + BIND_WAIT_MS
 for (;;) {
   try {
@@ -359,7 +359,8 @@ for (;;) {
           ? `neurovue-mcp: port ${PORT} is in use by another program.`
           : `neurovue-mcp: ${error instanceof Error ? error.message : error}`,
       )
-      process.exit(1)
+      // 98 tells NeuroVue to retry on the next port (src-tauri/src/mcp.rs).
+      process.exit(busy ? 98 : 1)
     }
     await Bun.sleep(250)
   }

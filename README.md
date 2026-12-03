@@ -156,11 +156,50 @@ as "<Mac name> (dev)". Set `NEUROVUE_MCP_PORT` to move either. It
 is off by default: while it runs, any program on this machine can drive
 NeuroVue and open files through it. The choice persists across launches.
 
-Connect a client to it, for example Claude Code:
+Connect a client to it; Help → Connect AI Agents… in the app shows the
+same setup with copy buttons. Start NeuroVue first; a client that connects while
+the server is off shows it as failed until you restart the client.
+
+**Claude Code:**
 
 ```sh
 claude mcp add --transport http neurovue http://127.0.0.1:4242/mcp
 ```
+
+**Codex** (CLI, IDE extension and desktop app share `~/.codex/config.toml`):
+
+```sh
+codex mcp add neurovue --url http://127.0.0.1:4242/mcp
+```
+
+or add to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.neurovue]
+url = "http://127.0.0.1:4242/mcp"
+```
+
+Set `CODEX_HOME` to write a different Codex profile.
+
+**Claude desktop** reaches local servers through
+[`mcp-remote`](https://www.npmjs.com/package/mcp-remote). Add to
+`~/Library/Application Support/Claude/claude_desktop_config.json` (Windows:
+`%APPDATA%\Claude\claude_desktop_config.json`), then quit
+and reopen Claude:
+
+```json
+{
+  "mcpServers": {
+    "neurovue": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:4242/mcp"]
+    }
+  }
+}
+```
+
+Use port 4243 to drive a dev build. If the port is taken, NeuroVue moves to
+the next free one (up to 9 above) and Help → Connect AI Agents… shows it.
 
 The server is `mcp-server/main.ts`: the NiiVue tools from
 [`@niivue/nv-mcp`](https://www.npmjs.com/package/@niivue/nv-mcp), which the
