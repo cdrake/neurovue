@@ -14,6 +14,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # neurovue-cli builds only with --features cli, so tauri's bundler (which copies
 # every enabled bin) leaves it out of the app.
 [features]
+# The Mac App Store build turns these off (--no-default-features): its sandbox
+# review rejects a shell and running external pipeline tools.
+default = ["terminal", "pipelines"]
+terminal = ["dep:portable-pty"]
+pipelines = []
 cli = []
 
 [[bin]]
@@ -57,7 +62,7 @@ tower = { version = "0.5", features = ["util"] }
 # The integrated terminal (PTY/shell) is desktop-only: iOS/Android forbid
 # spawning subprocesses, so its dependency is excluded from mobile builds.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
-portable-pty = "0.8"
+portable-pty = { version = "0.8", optional = true }
 
 # Native share sheet (src/share.rs) — Apple platforms. macOS uses AppKit's
 # NSSharingService; iOS uses UIKit's UIActivityViewController.

@@ -7,9 +7,9 @@ mod dataset;
 pub mod headless;
 #[cfg(desktop)]
 mod mcp;
-#[cfg(desktop)]
+#[cfg(all(desktop, feature = "pipelines"))]
 mod neuroflow;
-#[cfg(desktop)]
+#[cfg(all(desktop, feature = "pipelines"))]
 mod neuroflow_core;
 #[cfg(desktop)]
 mod niimath;
@@ -17,7 +17,7 @@ mod opened;
 mod receive;
 mod send;
 mod share;
-#[cfg(desktop)]
+#[cfg(all(desktop, feature = "terminal"))]
 mod terminal;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod tls;
@@ -63,7 +63,7 @@ const MENU_EXPORT_BUNDLE: &str = "file-export-bundle";
 const MENU_SHARE: &str = "file-share";
 #[cfg(desktop)]
 const MENU_EXPRESS_VIEW: &str = "view-express-view";
-#[cfg(desktop)]
+#[cfg(all(desktop, feature = "pipelines"))]
 const MENU_PIPELINES: &str = "view-pipelines";
 #[cfg(desktop)]
 const MENU_CLEAR_ALL: &str = "view-clear-all";
@@ -147,7 +147,7 @@ struct RuntimeCapabilities {
 #[tauri::command]
 fn neurovue_runtime_capabilities() -> RuntimeCapabilities {
     RuntimeCapabilities {
-        terminal_available: cfg!(desktop),
+        terminal_available: cfg!(all(desktop, feature = "terminal")),
         native_niimath_available: cfg!(desktop),
         airdrop_available: cfg!(target_os = "macos") || cfg!(target_os = "ios"),
         // Mobile tauri-plugin-dialog has no folder picker, and its save dialog
@@ -772,6 +772,7 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         true,
         Some("CmdOrCtrl+Alt+V"),
     )?;
+    #[cfg(feature = "pipelines")]
     let pipelines = MenuItem::with_id(handle, MENU_PIPELINES, "Pipelines", true, None::<&str>)?;
     let clear_all = MenuItem::with_id(
         handle,
@@ -790,26 +791,27 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         false,
         None::<&str>,
     )?;
+    let view_items: Vec<&dyn tauri::menu::IsMenuItem<_>> = vec![
+        &express_view,
+        #[cfg(feature = "pipelines")]
+        &pipelines,
+        &clear_all,
+        &allow_agents,
+    ];
     let existing_view = menu.items()?.into_iter().find_map(|item| {
         item.as_submenu()
             .filter(|submenu| submenu.text().is_ok_and(|text| text == "View"))
             .cloned()
     });
     match existing_view {
-        Some(view_menu) => view_menu.prepend_items(&[
-            &express_view,
-            &pipelines,
-            &clear_all,
-            &allow_agents,
-            &PredefinedMenuItem::separator(handle)?,
-        ])?,
+        Some(view_menu) => {
+            let separator = PredefinedMenuItem::separator(handle)?;
+            let mut items = view_items;
+            items.push(&separator);
+            view_menu.prepend_items(&items)?
+        }
         None => {
-            let view_menu = Submenu::with_items(
-                handle,
-                "View",
-                true,
-                &[&express_view, &pipelines, &clear_all, &allow_agents],
-            )?;
+            let view_menu = Submenu::with_items(handle, "View", true, &view_items)?;
             menu.append(&view_menu)?;
         }
     }
@@ -1028,11 +1030,13 @@ pub fn run() {
 
     // niimath (sidecar) and terminal (PTY) commands are desktop-only; mobile
     // registers only the portable commands.
+    #[cfg(all(desktop, feature = "terminal"))]
+    let builder = builder.manage(terminal::TerminalState::default());
+    #[cfg(all(desktop, feature = "pipelines"))]
+    let builder = builder.manage(neuroflow::NeuroflowState::default());
     #[cfg(desktop)]
     let builder = builder
-        .manage(terminal::TerminalState::default())
         .manage(mcp::McpState::default())
-        .manage(neuroflow::NeuroflowState::default())
         .invoke_handler(tauri::generate_handler![
             neurovue_runtime_capabilities,
             neurovue_server_info,
@@ -1062,22 +1066,35 @@ pub fn run() {
             crop_volume_block,
             niimath::validate_niimath_mask_path,
             niimath::run_niimath_task,
+            #[cfg(feature = "terminal")]
             terminal::terminal_start,
+            #[cfg(feature = "terminal")]
             terminal::terminal_write,
+            #[cfg(feature = "terminal")]
             terminal::terminal_resize,
+            #[cfg(feature = "terminal")]
             terminal::terminal_kill,
+            #[cfg(feature = "terminal")]
             terminal::discover_python_interpreters,
+            #[cfg(feature = "terminal")]
             terminal::inspect_python_interpreter,
             mcp::mcp_status,
             mcp::agent_resolve_path,
             mcp::open_viewer_window,
             mcp::focus_window,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_status,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_request,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_cancel,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_restart,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_read_run,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_check_path,
+            #[cfg(feature = "pipelines")]
             neuroflow::neuroflow_reveal,
             set_express_menu_label,
             set_recent_menu
@@ -1127,6 +1144,7 @@ pub fn run() {
         #[cfg(desktop)]
         tauri::RunEvent::Exit => {
             mcp::stop(_app);
+            #[cfg(feature = "pipelines")]
             neuroflow::stop(_app);
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
