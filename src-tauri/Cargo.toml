@@ -74,7 +74,7 @@ libc = "0.2"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSData", "NSError"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", features = ["NSSharingService"] }
