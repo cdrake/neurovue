@@ -34,11 +34,9 @@ only linter and formatter.
 ## Driving the app (MCP)
 
 With View → Allow AI Agents on, the app serves MCP at
-`http://127.0.0.1:4242/mcp` (4243 for `tauri:dev`). Connect Claude Code with
-`claude mcp add --transport http neurovue http://127.0.0.1:4242/mcp`, or Codex
-with an `[mcp_servers.neurovue]` entry in `~/.codex/config.toml` (see
-`demo/codex`). NeuroVue's own tools are NeuroFlow documents in
-`mcp-server/tools/`: a new or changed one must pass neuroflow-spec's validator,
+`http://127.0.0.1:4242/mcp` (4243 for `tauri:dev`). Client setup (Claude
+Code, Codex, Claude desktop) is in the README's "AI agents (MCP)" section.
+NeuroVue's own tools are NeuroFlow documents in `mcp-server/tools/`: a new or changed one must pass neuroflow-spec's validator,
 which CI doesn't run yet (`docs/mcp.md`).
 
 ## Mobile portability is a hard constraint
