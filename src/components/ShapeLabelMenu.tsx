@@ -1,11 +1,26 @@
 import { type JSX, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+// Times niivue's label size (rulerFontSize).
+const TEXT_SIZES = [
+  { scale: 0.75, short: 'S', name: 'Small' },
+  { scale: 1, short: 'M', name: 'Medium' },
+  { scale: 1.5, short: 'L', name: 'Large' },
+  { scale: 2, short: 'XL', name: 'Extra large' },
+] as const
+
 interface ShapeLabelMenuProps {
   // Where it was opened, in stage CSS px.
   x: number
   y: number
   text: string
   area: string | null
+  // A text box opens straight to its text: it has nothing else to pick.
+  isText: boolean
+  // A text box's pen colour (label value) and size, set from the editor.
+  colors: readonly { value: number; name: string; css: string }[]
+  label: number
+  textScale: number
+  onRestyle(patch: { label?: number; textScale?: number }): void
   onSave(text: string): void
   onClose(): void
 }
@@ -16,10 +31,15 @@ export function ShapeLabelMenu({
   y,
   text,
   area,
+  isText,
+  colors,
+  label,
+  textScale,
+  onRestyle,
   onSave,
   onClose,
 }: ShapeLabelMenuProps): JSX.Element {
-  const [isEditing, setIsEditing] = useState(false)
+  const [isEditing, setIsEditing] = useState(isText)
   const [at, setAt] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -64,9 +84,9 @@ export function ShapeLabelMenu({
         >
           <input
             ref={inputRef}
-            aria-label="Label"
+            aria-label={isText ? 'Text' : 'Label'}
             defaultValue={text}
-            placeholder={area ?? 'Label'}
+            placeholder={area ?? (isText ? 'Text' : 'Label')}
             // biome-ignore lint/a11y/noAutofocus: the field is what was asked for.
             autoFocus
             onKeyDown={(event) => {
@@ -75,6 +95,39 @@ export function ShapeLabelMenu({
               onClose()
             }}
           />
+          {isText ? (
+            <>
+              <fieldset className="nv-shape-menu-row" aria-label="Colour">
+                {colors.map((color) => (
+                  <button
+                    key={color.value}
+                    type="button"
+                    aria-pressed={color.value === label}
+                    aria-label={color.name}
+                    title={color.name}
+                    className="nv-shape-menu-swatch"
+                    style={{ background: color.css }}
+                    onClick={() => onRestyle({ label: color.value })}
+                  />
+                ))}
+              </fieldset>
+              <fieldset className="nv-shape-menu-row" aria-label="Size">
+                {TEXT_SIZES.map((size) => (
+                  <button
+                    key={size.name}
+                    type="button"
+                    aria-pressed={size.scale === textScale}
+                    aria-label={size.name}
+                    title={size.name}
+                    className="nv-shape-menu-size"
+                    onClick={() => onRestyle({ textScale: size.scale })}
+                  >
+                    {size.short}
+                  </button>
+                ))}
+              </fieldset>
+            </>
+          ) : null}
         </form>
       ) : (
         <>
