@@ -108,6 +108,7 @@ const TOOL_LOOKS: Record<string, ToolLook> = {
   arrow: 'arrow',
   spline: 'spline',
   livewire: 'livewire',
+  text: 'text',
 }
 
 // Where the controls sit, in CSS pixels, as the HTML ones did.
