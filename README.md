@@ -12,6 +12,10 @@ The intended split is:
   Surface meshes (GIfTI, MZ3, OBJ, STL, FreeSurfer, …) open with File → Open
   Mesh, alone or over a volume; the host reads their bytes and NiiVue parses
   them, so they skip the local server.
+  Dropping files on a window opens anything NiiVue reads: other volume formats
+  (MGZ, NRRD, AFNI, ...) are converted to NIfTI in the cache, meshes go over
+  the shown volume, and a window already showing a dataset opens new ones in
+  a new window.
 - Tauri wrapper: native file access, session lifecycle, and app windows.
 
 ## Development
