@@ -409,12 +409,14 @@ pub(crate) fn resolve_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf
 }
 
 /// Opens another NeuroVue window that connects to the agent server as tab
-/// `tab`. Each window has its own dataset.
+/// `tab`. Each window has its own dataset; `open` is a path it opens first
+/// (a file dropped on a window that already shows one).
 #[tauri::command]
 pub(crate) async fn open_viewer_window(
     app: AppHandle,
     tab: String,
     title: Option<String>,
+    open: Option<String>,
 ) -> Result<(), String> {
     if tab.is_empty() || !tab.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("open_viewer_window: the tab id must be letters, digits and dashes".into());
@@ -422,9 +424,14 @@ pub(crate) async fn open_viewer_window(
     let label = format!("viewer-{tab}");
     // nv-mcp's client says hello with the id it finds here; the id is checked
     // above, so it needs no escaping.
-    let claim_id = format!("sessionStorage.setItem('nv-mcp.tab', '{tab}');");
+    let mut init = format!("sessionStorage.setItem('nv-mcp.tab', '{tab}');");
+    if let Some(path) = open {
+        // A JSON string is a JS string literal, so the path needs no other escaping.
+        let path = serde_json::to_string(&path).map_err(|error| error.to_string())?;
+        init.push_str(&format!("sessionStorage.setItem('neurovue.open', {path});"));
+    }
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(PathBuf::from("index.html")))
-        .initialization_script(&claim_id)
+        .initialization_script(&init)
         .title(title.unwrap_or_else(|| "NeuroVue".into()))
         .inner_size(1280.0, 860.0)
         .min_inner_size(900.0, 640.0)

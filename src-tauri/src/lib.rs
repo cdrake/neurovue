@@ -672,6 +672,33 @@ async fn read_mesh_file(path: String) -> Result<tauri::ipc::Response, String> {
     .map_err(|error| format!("read_mesh_file: join error: {error}"))?
 }
 
+/// The raw bytes of a volume in a format the server doesn't read (MGZ, NRRD,
+/// ...): NiiVue on the page knows the formats, converts it to NIfTI, and
+/// writes it back with `write_converted_volume`.
+#[tauri::command]
+async fn read_volume_file(path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = normalize_local_path(&path);
+        std::fs::read(&path)
+            .map(tauri::ipc::Response::new)
+            .map_err(|error| format!("Couldn't read {path}: {error}"))
+    })
+    .await
+    .map_err(|error| format!("read_volume_file: join error: {error}"))?
+}
+
+/// Saves a volume NiiVue converted to NIfTI in the cache (cleared with it) and
+/// returns where. Same body as `write_file`, with a file name for the path.
+#[tauri::command]
+async fn write_converted_volume(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (name, bytes) = split_file_body(&request)?;
+    let dir = volumetric_server::cache_root().join("converted");
+    std::fs::create_dir_all(&dir).map_err(|error| format!("write_converted_volume: {error}"))?;
+    let path = dir.join(sanitize_share_name(name));
+    std::fs::write(&path, bytes).map_err(|error| format!("write_converted_volume: {error}"))?;
+    Ok(path.display().to_string())
+}
+
 #[cfg(desktop)]
 fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Result<Menu<R>> {
     // Start from Tauri's default bar so the app, Edit (copy/paste in text
@@ -1068,6 +1095,8 @@ pub fn run() {
             close_dataset,
             add_overlay_volume_path,
             read_mesh_file,
+            read_volume_file,
+            write_converted_volume,
             read_mask_file,
             export_dataset_bundle,
             write_file,
@@ -1137,6 +1166,8 @@ pub fn run() {
         close_dataset,
         add_overlay_volume_path,
         read_mesh_file,
+        read_volume_file,
+        write_converted_volume,
         read_mask_file,
         export_dataset_bundle,
         write_file,

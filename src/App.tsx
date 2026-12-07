@@ -1,6 +1,6 @@
 import type { RunStructured } from '@medview/neuroflow-react'
 import type { NiiVueLocation } from '@niivue/niivue'
-import { isTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { ask } from '@tauri-apps/plugin-dialog'
 import {
@@ -158,6 +158,12 @@ import {
   truncationNotice,
   volumeCountLabel,
 } from './domain/desktop'
+import {
+  convertToNifti,
+  needsConversion,
+  onFilesDropped,
+  planDrop,
+} from './domain/droppedFiles'
 import {
   type MeshLayer,
   meshColorFromHex,
@@ -1839,10 +1845,24 @@ export function App(): JSX.Element {
   async function openRecentEntry(stored: string): Promise<boolean> {
     // The rebasing effect may not have rewritten the list yet at startup.
     const path = rebaseContainerPath(stored, cacheRoot)
+    if (needsConversion(path)) return openConvertedVolume(path)
     if (!isBundlePath(path) && !isDocumentPath(path)) {
       return openRecentDataset(path)
     }
     return importBundleFromPath(path)
+  }
+
+  // Recents keep the original, so a reopen converts it again.
+  async function openConvertedVolume(path: string): Promise<boolean> {
+    setStatus(`Converting ${path} to NIfTI.`)
+    try {
+      return await openRecentDataset(await convertToNifti(path), {
+        promoteAs: path,
+      })
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), 'error')
+      return false
+    }
   }
 
   // Like VS Code reopening its last folder: once startup finds nothing to open
@@ -1855,7 +1875,13 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (!isStartupResolved || reopenAttemptedRef.current) return
     reopenAttemptedRef.current = true
-    if (isViewerWindow) return
+    if (isViewerWindow) {
+      // A window opened for a drop (see openDropped) opens what was dropped.
+      const dropped = sessionStorage.getItem('neurovue.open')
+      sessionStorage.removeItem('neurovue.open')
+      if (dropped) void openRecentEntry(dropped)
+      return
+    }
     void takeOpenedFile().then((received) => {
       if (received) {
         void openRecentEntry(received)
@@ -1910,6 +1936,47 @@ export function App(): JSX.Element {
       })
     })
   }, [])
+
+  // Anything NiiVue reads, dropped on the window. One that shows nothing opens
+  // the first dataset; each other one opens in a new window, so a drop never
+  // replaces what is shown. Meshes go over this window's volume.
+  async function openDropped(paths: string[]): Promise<void> {
+    const plan = planDrop(paths)
+    const isEmpty =
+      items.length === 0 && meshes.length === 0 && !isOpeningDataset
+    const here = isEmpty ? plan.datasets[0] : undefined
+    try {
+      for (const path of plan.datasets.slice(here ? 1 : 0)) {
+        await invoke('open_viewer_window', {
+          tab: `drop-${crypto.randomUUID()}`,
+          title: path.split(/[\\/]/).pop(),
+          open: path,
+        })
+      }
+      if (here) await openRecentEntry(here)
+      if (plan.meshes.length > 0) {
+        showMeshes(
+          await Promise.all(
+            plan.meshes.map((path, index) =>
+              readMeshLayer(path, meshes.length + index),
+            ),
+          ),
+        )
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), 'error')
+    }
+    if (plan.unknown.length > 0) {
+      const names = plan.unknown.map((path) => path.split(/[\\/]/).pop())
+      setStatus(`NeuroVue can't open ${names.join(', ')}.`, 'error')
+    }
+  }
+  const openDroppedRef = useRef(openDropped)
+  openDroppedRef.current = openDropped
+  useEffect(
+    () => onFilesDropped((paths) => void openDroppedRef.current(paths)),
+    [],
+  )
 
   /** Re-open a bundle straight from recents, skipping the file dialog. */
   async function importBundleFromPath(path: string): Promise<boolean> {
