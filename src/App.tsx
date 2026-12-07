@@ -658,6 +658,7 @@ export function App(): JSX.Element {
     else if (!isBusyOpening) setIsWorkspaceVisible(false)
   }, [items.length, meshes.length, isBusyOpening])
   const [isTerminalAvailable, setIsTerminalAvailable] = useState(false)
+  const [isAppStoreEdition, setIsAppStoreEdition] = useState(false)
   const [isNiimathAvailable, setIsNiimathAvailable] = useState(false)
   const [isAirdropAvailable, setIsAirdropAvailable] = useState(false)
   const [isFileDialogsAvailable, setIsFileDialogsAvailable] = useState(false)
@@ -696,6 +697,7 @@ export function App(): JSX.Element {
       setIsNiimathAvailable(capabilities.nativeNiimathAvailable)
       setIsAirdropAvailable(capabilities.airdropAvailable)
       setIsFileDialogsAvailable(capabilities.fileDialogsAvailable)
+      setIsAppStoreEdition(capabilities.appStoreEdition)
       if (capabilities.airdropAvailable && !capabilities.fileDialogsAvailable) {
         void isReceiving().then(
           (receiving) => !cancelled && setCanTurnOnReceiving(!receiving),
@@ -2233,7 +2235,33 @@ export function App(): JSX.Element {
             <img alt="" src={neurovueIconUrl} />
           </div>
           <div>
-            <h1>NeuroVue</h1>
+            <h1>
+              NeuroVue
+              {isAppStoreEdition ? (
+                <button
+                  className="nv-edition"
+                  popoverTarget="nv-edition-note"
+                  type="button"
+                >
+                  App Store
+                </button>
+              ) : null}
+            </h1>
+            {isAppStoreEdition ? (
+              <div
+                className="nv-edition-note"
+                id="nv-edition-note"
+                popover="auto"
+              >
+                <h2>App Store edition</h2>
+                <p>
+                  This edition runs in Apple's app sandbox, so it leaves out the
+                  Python terminal and pipelines. NeuroVue opens only the files
+                  and folders you choose, and AI agents reach only the folders
+                  you add under View ▸ Agent Folders.
+                </p>
+              </div>
+            ) : null}
             <p
               title={
                 [datasetRoot, bidsDatasetDoi && `DOI: ${bidsDatasetDoi}`]
