@@ -177,11 +177,11 @@ async fn open_dataset_path(
     tauri::async_runtime::spawn_blocking(move || {
         let path = Path::new(&path);
         #[cfg(target_os = "macos")]
-        bookmarks::reopen(path);
+        bookmarks::reopen(bookmarks::RECENTS, path);
         let opened = open_dataset_at_path(&server, path);
         #[cfg(target_os = "macos")]
         if opened.is_ok() {
-            bookmarks::remember(path);
+            bookmarks::remember(bookmarks::RECENTS, path);
         }
         opened
     })
@@ -830,12 +830,20 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         false,
         None::<&str>,
     )?;
+    let agent_folders = MenuItem::with_id(
+        handle,
+        mcp::MENU_AGENT_FOLDERS,
+        "Agent Folders…",
+        true,
+        None::<&str>,
+    )?;
     let view_items: Vec<&dyn tauri::menu::IsMenuItem<_>> = vec![
         &express_view,
         #[cfg(feature = "pipelines")]
         &pipelines,
         &clear_all,
         &allow_agents,
+        &agent_folders,
     ];
     let existing_view = menu.items()?.into_iter().find_map(|item| {
         item.as_submenu()
@@ -1040,6 +1048,10 @@ pub fn run() {
         let id = event.id().as_ref();
         if id == MENU_PRIVACY {
             let _ = open_privacy_policy(app.clone());
+            return;
+        }
+        if id == mcp::MENU_AGENT_FOLDERS {
+            mcp::edit_folders(app);
             return;
         }
         if id == mcp::MENU_ALLOW_AGENTS {
