@@ -3,6 +3,8 @@
 mod background;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod bonjour;
+#[cfg(target_os = "macos")]
+mod bookmarks;
 mod dataset;
 pub mod headless;
 #[cfg(desktop)]
@@ -172,9 +174,19 @@ async fn open_dataset_path(
 ) -> Result<DatasetOpenResult, String> {
     let path = normalize_local_path(&path);
     let server = state.server(window.label());
-    tauri::async_runtime::spawn_blocking(move || open_dataset_at_path(&server, Path::new(&path)))
-        .await
-        .map_err(|error| format!("open_dataset_path: join error: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&path);
+        #[cfg(target_os = "macos")]
+        bookmarks::reopen(path);
+        let opened = open_dataset_at_path(&server, path);
+        #[cfg(target_os = "macos")]
+        if opened.is_ok() {
+            bookmarks::remember(path);
+        }
+        opened
+    })
+    .await
+    .map_err(|error| format!("open_dataset_path: join error: {error}"))?
 }
 
 /// Drops this window's dataset: its server stops, and the next request gets an empty one.
