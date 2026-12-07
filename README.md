@@ -170,6 +170,13 @@ the server is off shows it as failed until you restart the client.
 claude mcp add --transport http neurovue http://127.0.0.1:4242/mcp
 ```
 
+To allow every NeuroVue tool without asking each time, run `/permissions` in
+Claude Code and add `mcp__neurovue` to Allow, or add it to `~/.claude/settings.json`:
+
+```json
+{ "permissions": { "allow": ["mcp__neurovue"] } }
+```
+
 **Codex** (CLI, IDE extension and desktop app share `~/.codex/config.toml`):
 
 ```sh
@@ -183,7 +190,12 @@ or add to `~/.codex/config.toml`:
 url = "http://127.0.0.1:4242/mcp"
 ```
 
-Set `CODEX_HOME` to write a different Codex profile.
+Set `CODEX_HOME` to write a different Codex profile. To allow every NeuroVue
+tool without asking each time, add to the `[mcp_servers.neurovue]` entry:
+
+```toml
+default_tools_approval_mode = "approve"
+```
 
 **Claude desktop** reaches local servers through
 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote). Add to
@@ -201,6 +213,8 @@ and reopen Claude:
   }
 }
 ```
+
+Claude asks before it first uses each NeuroVue tool: choose Always allow.
 
 Use port 4243 to drive a dev build. If the port is taken, NeuroVue moves to
 the next free one (up to 9 above) and Help → Connect AI Agents… shows it.
