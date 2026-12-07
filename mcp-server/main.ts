@@ -35,6 +35,9 @@ const PARENT_PID = Number(process.env.NEUROVUE_PARENT_PID ?? 0)
 const ROOTS = (process.env.NEUROVUE_MCP_ROOTS ?? '')
   .split(process.platform === 'win32' ? ';' : ':')
   .filter(Boolean)
+// Off in builds without Pipelines (the Mac App Store's), so agents aren't
+// offered tools that can only fail.
+const PIPELINES = process.env.NEUROVUE_MCP_PIPELINES !== '0'
 
 // The Tauri webview's origin: tauri://localhost on macOS and Linux,
 // http://tauri.localhost on Windows. Dev builds load from loopback, which the
@@ -248,6 +251,8 @@ const neurovue: Extension = {
       },
     )
 
+    if (!PIPELINES) return
+
     register(server, DOCUMENTS.listPipelines, {}, ({ tab }) =>
       context.answer('neurovue.list_pipelines', {}, { tab }),
     )
@@ -336,10 +341,13 @@ const options = {
     'open_window and drive each window by its tab id; focus_window brings one to the front so ' +
     'the person sees it, and screenshot needs that. send_to_device hands the volume shown to ' +
     "NeuroVue on the person's iPad (list_devices names the devices) so they can draw on it; " +
-    'the drawing comes back to this window as an overlay. list_pipelines and run_pipeline run ' +
-    'NeuroFlow analyses (such as FreeSurfer SynthSeg and SynthStrip) on the selected or listed ' +
-    "volumes in the window's Pipelines view, where the person watches; their masks and label " +
-    'maps load as overlays. set_instances is unrelated to windows: it ' +
+    'the drawing comes back to this window as an overlay. ' +
+    (PIPELINES
+      ? 'list_pipelines and run_pipeline run NeuroFlow analyses (such as FreeSurfer SynthSeg and ' +
+        "SynthStrip) on the selected or listed volumes in the window's Pipelines view, where the " +
+        'person watches; their masks and label maps load as overlays. '
+      : '') +
+    'set_instances is unrelated to windows: it ' +
     'draws copies of a volume inside one viewer.',
 }
 

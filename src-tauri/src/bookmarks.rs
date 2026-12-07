@@ -14,6 +14,8 @@ const MAX_BOOKMARKS: usize = 32;
 pub const RECENTS: &str = "bookmarks.json";
 /// Folders granted to agents; kept apart so recents never evict them.
 pub const AGENT_FOLDERS: &str = "agent-folders.json";
+/// Folders picked so a lone file's neighbours (its JSON sidecars) are readable.
+pub const FOLDERS: &str = "folders.json";
 
 #[derive(Serialize, Deserialize)]
 struct Bookmark {
@@ -76,6 +78,19 @@ pub fn reopen(name: &str, path: &Path) {
         // SAFETY: a plain message send on a valid URL.
         unsafe { url.startAccessingSecurityScopedResource() };
     }
+}
+
+/// The folder to ask for when `path` is a file the sandbox grants alone, so
+/// the files beside it (BIDS sidecars) are hidden. Regains an earlier grant first.
+pub fn folder_to_grant(path: &Path) -> Option<PathBuf> {
+    if !sandboxed() || !path.is_file() {
+        return None;
+    }
+    let folder = path.parent()?;
+    reopen(FOLDERS, folder);
+    std::fs::read_dir(folder)
+        .is_err()
+        .then(|| folder.to_path_buf())
 }
 
 /// Bookmarks `path` after it opened, while the sandbox still grants it.

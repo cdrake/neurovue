@@ -6,7 +6,8 @@
     "macOS": {
       "files": {
         "PlugIns/NeuroVuePreview.appex": "target/quicklook/NeuroVuePreview.appex",
-        "PlugIns/NeuroVueThumbnail.appex": "target/quicklook/NeuroVueThumbnail.appex"
+        "PlugIns/NeuroVueThumbnail.appex": "target/quicklook/NeuroVueThumbnail.appex",
+        "Resources/PrivacyInfo.xcprivacy": "gen/apple/neurovue_iOS/PrivacyInfo.xcprivacy"
       },
       "minimumSystemVersion": "13.0"
     }

@@ -33,6 +33,10 @@
       </array>
     </dict>
   </array>
+  <!-- Only Apple's TLS (Network.framework, Send to iPad): exempt, so App Store
+       Connect needn't ask on each upload. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
   <!-- macOS 15+ local network privacy: Send to iPad browses, registers and resolves this. -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>NeuroVue finds your other devices on this network to send and receive datasets and drawings you approve.</string>

@@ -187,6 +187,14 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, child: &mut Option<Child>, port: u16) {
                 },
             )
             .env("NEUROVUE_MCP_ROOTS", roots)
+            .env(
+                "NEUROVUE_MCP_PIPELINES",
+                if cfg!(feature = "pipelines") {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
             .env("NEUROVUE_PARENT_PID", std::process::id().to_string())
             .env("NEUROVUE_VERSION", app.package_info().version.to_string())
             .spawn()

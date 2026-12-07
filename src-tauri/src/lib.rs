@@ -189,6 +189,32 @@ async fn open_dataset_path(
     .map_err(|error| format!("open_dataset_path: join error: {error}"))?
 }
 
+/// The folder to ask the person for before opening `path`, if the Mac App
+/// Store sandbox hides the files beside it (see `bookmarks::folder_to_grant`).
+#[tauri::command]
+fn folder_to_grant(path: String) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return bookmarks::folder_to_grant(Path::new(&normalize_local_path(&path)))
+        .map(|folder| folder.display().to_string());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Keeps a folder the person just picked readable across launches.
+#[tauri::command]
+fn grant_folder(path: String) {
+    #[cfg(target_os = "macos")]
+    bookmarks::remember(
+        bookmarks::FOLDERS,
+        Path::new(&normalize_local_path(&path)),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+}
+
 /// Drops this window's dataset: its server stops, and the next request gets an empty one.
 #[tauri::command]
 async fn close_dataset(
@@ -1092,6 +1118,8 @@ pub fn run() {
             neurovue_runtime_capabilities,
             neurovue_server_info,
             open_dataset_path,
+            folder_to_grant,
+            grant_folder,
             close_dataset,
             add_overlay_volume_path,
             read_mesh_file,
@@ -1163,6 +1191,8 @@ pub fn run() {
         neurovue_runtime_capabilities,
         neurovue_server_info,
         open_dataset_path,
+        folder_to_grant,
+        grant_folder,
         close_dataset,
         add_overlay_volume_path,
         read_mesh_file,
