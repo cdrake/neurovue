@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { ask, open } from '@tauri-apps/plugin-dialog'
 import { keepPickedFile } from './openedFiles'
 
 export type Backend = 'webgl2' | 'webgpu'
@@ -391,11 +391,37 @@ export async function openOverlayVolume(): Promise<OverlayAddResult | null> {
 export async function openDatasetByPath(
   path: string,
 ): Promise<DatasetOpenResult> {
+  await offerFolderGrant(path)
   const result = await invoke<DatasetOpenResult>('open_dataset_path', { path })
   return {
     ...result,
     url: trimTrailingSlash(result.url),
   }
+}
+
+// The Mac App Store sandbox grants a picked or dropped file alone; its JSON
+// sidecars beside it stay hidden until the person picks the folder too.
+async function offerFolderGrant(path: string): Promise<void> {
+  if (!isTauri()) return
+  const folder = await invoke<string | null>('folder_to_grant', { path })
+  if (!folder) return
+  const name = path.split(/[\\/]/).pop()
+  const allow = await ask(
+    `NeuroVue can open ${name}, but not the files beside it, such as its JSON sidecar. Choose its folder to let NeuroVue read them.`,
+    {
+      title: 'Allow the folder',
+      okLabel: 'Choose Folder',
+      cancelLabel: 'Not Now',
+    },
+  )
+  if (!allow) return
+  const picked = await open({
+    directory: true,
+    multiple: false,
+    defaultPath: folder,
+    title: 'Allow NeuroVue to read this folder',
+  })
+  if (typeof picked === 'string') await invoke('grant_folder', { path: picked })
 }
 
 export async function closeDataset(): Promise<void> {

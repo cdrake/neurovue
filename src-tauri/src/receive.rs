@@ -400,10 +400,7 @@ mod tests {
 
     #[test]
     fn offered_names_keep_only_openable_files() {
-        assert_eq!(
-            offered_name("anat.nvb").as_deref(),
-            Some("anat.nvb")
-        );
+        assert_eq!(offered_name("anat.nvb").as_deref(), Some("anat.nvb"));
         assert_eq!(
             offered_name("../../etc/T1w.nii.gz").as_deref(),
             Some("T1w.nii.gz")
@@ -423,10 +420,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("T1w.nii.gz"), b"").unwrap();
         assert_eq!(unused_path(&dir, "T1w.nii.gz"), dir.join("T1w-2.nii.gz"));
-        assert_eq!(
-            unused_path(&dir, "anat.nvb"),
-            dir.join("anat.nvb")
-        );
+        assert_eq!(unused_path(&dir, "anat.nvb"), dir.join("anat.nvb"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

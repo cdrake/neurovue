@@ -6076,13 +6076,7 @@ mod tests {
     #[test]
     fn bundle_import_dir_stays_inside_imports() {
         let imports = PathBuf::from("/data/imports");
-        for name in [
-            "...nvb",
-            "..nvb",
-            ".nvb",
-            "a/../..nvb",
-            "x.nvb",
-        ] {
+        for name in ["...nvb", "..nvb", ".nvb", "a/../..nvb", "x.nvb"] {
             let dir = bundle_import_dir_name(&FsPath::new("/inbox").join(name));
             let out_root = imports.join(&dir);
             assert_eq!(
