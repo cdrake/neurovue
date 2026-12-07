@@ -4,14 +4,14 @@
 # signs ad hoc, which runs the sandbox locally but can't be uploaded.
 # Usage: [APPLE_SIGNING_IDENTITY="Apple Distribution: ..."
 #         INSTALLER_IDENTITY="3rd Party Mac Developer Installer: ..."
-#         PROVISIONING_PROFILE=NeuroVue_Mac_App_Store.provisionprofile]
+#         PROFILE_DIR=<folder of Mac App Store .provisionprofile files>]
 #        scripts/build-mas.sh [target]   (default universal-apple-darwin)
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 target=${1:-universal-apple-darwin}
 identity=${APPLE_SIGNING_IDENTITY:--}
-profile=${PROVISIONING_PROFILE:-}
+profiles=${PROFILE_DIR:-}
 ent="$root/src-tauri/mas"
 work=$(mktemp -d)
 
@@ -21,27 +21,41 @@ cd "$root"
 bunx tauri build --target "$target" --bundles app --no-sign -- --no-default-features
 
 app="$root/src-tauri/target/$target/release/bundle/macos/NeuroVue.app"
-app_ent="$ent/NeuroVue.entitlements"
-if [ -n "$profile" ]; then
-  cp "$profile" "$app/Contents/embedded.provisionprofile"
-  # A distribution signature must carry the profile's app and team ids.
-  security cms -D -i "$profile" >"$work/profile.plist"
-  cp "$app_ent" "$work/NeuroVue.entitlements"
-  app_ent="$work/NeuroVue.entitlements"
-  for key in com.apple.application-identifier com.apple.developer.team-identifier; do
-    value=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:$key" "$work/profile.plist")
-    /usr/libexec/PlistBuddy -c "Add :$key string $value" "$app_ent"
+# Embeds the PROFILE_DIR profile for the bundle's id and prints the
+# entitlements to sign it with: a distribution signature must carry the
+# profile's app and team ids.
+entitlements() { # bundle base-entitlements
+  [ -n "$profiles" ] || { echo "$2"; return; }
+  id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist")
+  out="$work/$id.entitlements"
+  cp "$2" "$out"
+  for p in "$profiles"/*.provisionprofile; do
+    security cms -D -i "$p" >"$work/profile.plist"
+    app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$work/profile.plist")
+    [ "${app_id#*.}" = "$id" ] || continue
+    cp "$p" "$1/Contents/embedded.provisionprofile"
+    # A downloaded profile is quarantined, which the App Store rejects (91109).
+    xattr -c "$1/Contents/embedded.provisionprofile"
+    for key in com.apple.application-identifier com.apple.developer.team-identifier; do
+      value=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:$key" "$work/profile.plist")
+      /usr/libexec/PlistBuddy -c "Add :$key string $value" "$out"
+    done
+    echo "$out"
+    return
   done
-fi
+  echo "no profile for $id in $profiles" >&2
+  return 1
+}
 
 for helper in niimath neurovue-mcp; do
   codesign --force --sign "$identity" --entitlements "$ent/Helper.entitlements" \
     "$app/Contents/MacOS/$helper"
 done
 for appex in "$app"/Contents/PlugIns/*.appex; do
-  codesign --force --sign "$identity" \
-    --entitlements "$root/src-tauri/quicklook/QuickLook.entitlements" "$appex"
+  appex_ent=$(entitlements "$appex" "$root/src-tauri/quicklook/QuickLook.entitlements")
+  codesign --force --sign "$identity" --entitlements "$appex_ent" "$appex"
 done
+app_ent=$(entitlements "$app" "$ent/NeuroVue.entitlements")
 codesign --force --sign "$identity" --entitlements "$app_ent" "$app"
 codesign --verify --deep --strict "$app"
 
