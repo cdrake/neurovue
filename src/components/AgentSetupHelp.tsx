@@ -2,7 +2,7 @@ import { Bot, Check, Copy, X } from 'lucide-react'
 import { type JSX, useEffect, useRef, useState } from 'react'
 import type { AgentServerStatus } from '../hooks/useAgentClient'
 
-type Client = { title: string; note: string; snippet: string }
+type Client = { title: string; note: string; snippet: string; after?: string }
 
 /** Setup for each agent client, for the server at `url`. Mirrors the README. */
 export function agentClients(url: string): Client[] {
@@ -11,11 +11,15 @@ export function agentClients(url: string): Client[] {
       title: 'Claude Code',
       note: 'In a terminal:',
       snippet: `claude mcp add --transport http neurovue ${url}`,
+      after:
+        'To allow every NeuroVue tool without asking each time, run /permissions in Claude Code and add mcp__neurovue to Allow, or add it to permissions.allow in ~/.claude/settings.json.',
     },
     {
       title: 'Codex',
       note: 'In a terminal. The CLI, IDE extension and Codex app share it:',
       snippet: `codex mcp add neurovue --url ${url}`,
+      after:
+        'To allow every NeuroVue tool without asking each time, add default_tools_approval_mode = "approve" under [mcp_servers.neurovue] in ~/.codex/config.toml.',
     },
     {
       title: 'Claude desktop',
@@ -32,6 +36,8 @@ export function agentClients(url: string): Client[] {
         null,
         2,
       ),
+      after:
+        'Claude asks before it first uses each NeuroVue tool: choose Always allow.',
     },
   ]
 }
@@ -118,6 +124,7 @@ export function AgentSetupHelp({
             <pre>{client.snippet}</pre>
             <CopyButton text={client.snippet} />
           </div>
+          {client.after && <p className="nv-controls-hint">{client.after}</p>}
         </section>
       ))}
     </dialog>
