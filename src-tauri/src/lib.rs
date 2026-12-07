@@ -207,7 +207,10 @@ fn folder_to_grant(path: String) -> Option<String> {
 #[tauri::command]
 fn grant_folder(path: String) {
     #[cfg(target_os = "macos")]
-    bookmarks::remember(bookmarks::FOLDERS, Path::new(&normalize_local_path(&path)));
+    bookmarks::remember(
+        bookmarks::FOLDERS,
+        Path::new(&normalize_local_path(&path)),
+    );
     #[cfg(not(target_os = "macos"))]
     let _ = path;
 }
@@ -901,7 +904,13 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         None::<&str>,
     )?;
     let privacy = MenuItem::with_id(handle, MENU_PRIVACY, "Privacy Policy", true, None::<&str>)?;
-    let notices = MenuItem::with_id(handle, MENU_NOTICES, "Acknowledgements", true, None::<&str>)?;
+    let notices = MenuItem::with_id(
+        handle,
+        MENU_NOTICES,
+        "Acknowledgements",
+        true,
+        None::<&str>,
+    )?;
     let existing_help = menu.items()?.into_iter().find_map(|item| {
         item.as_submenu()
             .filter(|submenu| submenu.text().is_ok_and(|text| text == "Help"))
@@ -1103,75 +1112,74 @@ pub fn run() {
     #[cfg(all(desktop, feature = "pipelines"))]
     let builder = builder.manage(neuroflow::NeuroflowState::default());
     #[cfg(desktop)]
-    let builder =
-        builder
-            .manage(mcp::McpState::default())
-            .invoke_handler(tauri::generate_handler![
-                neurovue_runtime_capabilities,
-                neurovue_server_info,
-                open_dataset_path,
-                folder_to_grant,
-                grant_folder,
-                close_dataset,
-                add_overlay_volume_path,
-                read_mesh_file,
-                read_volume_file,
-                write_converted_volume,
-                read_mask_file,
-                export_dataset_bundle,
-                write_file,
-                stage_bundle_part,
-                share_file,
-                open_privacy_policy,
-                read_bundle_manifest,
-                read_document_manifest,
-                share_view_via_airdrop,
-                opened::take_opened_files,
-                opened::keep_picked_file,
-                receive::answer_send_offer,
-                list_send_targets,
-                enable_receiving,
-                is_receiving,
-                clear_stored_data,
-                send_view_to_device,
-                send_drawing_to_device,
-                attach_drawing,
-                crop_volume_block,
-                niimath::validate_niimath_mask_path,
-                niimath::run_niimath_task,
-                #[cfg(feature = "terminal")]
-                terminal::terminal_start,
-                #[cfg(feature = "terminal")]
-                terminal::terminal_write,
-                #[cfg(feature = "terminal")]
-                terminal::terminal_resize,
-                #[cfg(feature = "terminal")]
-                terminal::terminal_kill,
-                #[cfg(feature = "terminal")]
-                terminal::discover_python_interpreters,
-                #[cfg(feature = "terminal")]
-                terminal::inspect_python_interpreter,
-                mcp::mcp_status,
-                mcp::agent_resolve_path,
-                mcp::open_viewer_window,
-                mcp::focus_window,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_status,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_request,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_cancel,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_restart,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_read_run,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_check_path,
-                #[cfg(feature = "pipelines")]
-                neuroflow::neuroflow_reveal,
-                set_express_menu_label,
-                set_recent_menu
-            ]);
+    let builder = builder
+        .manage(mcp::McpState::default())
+        .invoke_handler(tauri::generate_handler![
+            neurovue_runtime_capabilities,
+            neurovue_server_info,
+            open_dataset_path,
+            folder_to_grant,
+            grant_folder,
+            close_dataset,
+            add_overlay_volume_path,
+            read_mesh_file,
+            read_volume_file,
+            write_converted_volume,
+            read_mask_file,
+            export_dataset_bundle,
+            write_file,
+            stage_bundle_part,
+            share_file,
+            open_privacy_policy,
+            read_bundle_manifest,
+            read_document_manifest,
+            share_view_via_airdrop,
+            opened::take_opened_files,
+            opened::keep_picked_file,
+            receive::answer_send_offer,
+            list_send_targets,
+            enable_receiving,
+            is_receiving,
+            clear_stored_data,
+            send_view_to_device,
+            send_drawing_to_device,
+            attach_drawing,
+            crop_volume_block,
+            niimath::validate_niimath_mask_path,
+            niimath::run_niimath_task,
+            #[cfg(feature = "terminal")]
+            terminal::terminal_start,
+            #[cfg(feature = "terminal")]
+            terminal::terminal_write,
+            #[cfg(feature = "terminal")]
+            terminal::terminal_resize,
+            #[cfg(feature = "terminal")]
+            terminal::terminal_kill,
+            #[cfg(feature = "terminal")]
+            terminal::discover_python_interpreters,
+            #[cfg(feature = "terminal")]
+            terminal::inspect_python_interpreter,
+            mcp::mcp_status,
+            mcp::agent_resolve_path,
+            mcp::open_viewer_window,
+            mcp::focus_window,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_status,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_request,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_cancel,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_restart,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_read_run,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_check_path,
+            #[cfg(feature = "pipelines")]
+            neuroflow::neuroflow_reveal,
+            set_express_menu_label,
+            set_recent_menu
+        ]);
     // WebKit kills the page's process under memory pressure (large volumes on
     // iPad), leaving a blank window; reloading brings the Welcome screen back.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
