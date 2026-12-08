@@ -144,6 +144,7 @@ struct RuntimeCapabilities {
     native_niimath_available: bool,
     airdrop_available: bool,
     file_dialogs_available: bool,
+    app_store_edition: bool,
 }
 
 #[tauri::command]
@@ -155,6 +156,12 @@ fn neurovue_runtime_capabilities() -> RuntimeCapabilities {
         // Mobile tauri-plugin-dialog has no folder picker, and its save dialog
         // hands back an empty placeholder outside the sandbox (#81).
         file_dialogs_available: cfg!(desktop),
+        // scripts/build-mas.sh builds with --no-default-features.
+        app_store_edition: cfg!(all(
+            target_os = "macos",
+            not(feature = "terminal"),
+            not(feature = "pipelines")
+        )),
     }
 }
 

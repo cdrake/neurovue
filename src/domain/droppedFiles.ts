@@ -2,7 +2,7 @@
 // The server reads NIfTI only, so NiiVue (which reads MGZ, NRRD, AFNI and the
 // rest) converts the others to NIfTI in the cache first.
 
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { isBundlePath, isDocumentPath } from './bundle'
 import { MESH_EXTENSIONS } from './meshes'
@@ -94,6 +94,8 @@ export function planDrop(paths: readonly string[]): DropPlan {
 /** Calls `onDrop` with the paths of files dropped on this window; returns the
  *  function that stops listening. */
 export function onFilesDropped(onDrop: (paths: string[]) => void): () => void {
+  // getCurrentWebview() throws outside Tauri, before the catch below.
+  if (!isTauri()) return () => {}
   let stopped = false
   let unlisten: (() => void) | null = null
   void getCurrentWebview()
@@ -105,7 +107,7 @@ export function onFilesDropped(onDrop: (paths: string[]) => void): () => void {
       if (stopped) nextUnlisten()
       else unlisten = nextUnlisten
     })
-    // Not under Tauri, or a platform without drag and drop.
+    // A platform without drag and drop.
     .catch(() => {})
   return () => {
     stopped = true

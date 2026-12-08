@@ -208,6 +208,8 @@ export interface RuntimeCapabilities {
   nativeNiimathAvailable: boolean
   airdropAvailable: boolean
   fileDialogsAvailable: boolean
+  /** The sandboxed Mac App Store build: no terminal or pipelines. */
+  appStoreEdition: boolean
 }
 
 export interface ClipPlane {
@@ -225,6 +227,7 @@ const BROWSER_RUNTIME_CAPABILITIES: RuntimeCapabilities = {
   nativeNiimathAvailable: false,
   airdropAvailable: false,
   fileDialogsAvailable: true,
+  appStoreEdition: false,
 }
 
 let runtimeCapabilities: Promise<RuntimeCapabilities> | undefined
