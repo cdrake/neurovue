@@ -119,6 +119,7 @@ iPhone and iPad both ship (`TARGETED_DEVICE_FAMILY` 1,2). Gotchas:
 - The canvas stage controls are mirrored in a hidden DOM
   (`StageControlsMirror`) for VoiceOver. Keep it in sync via `stageControlStates`
   in `src/domain/stageControlSurface.ts`.
-- Open submission blockers: #80 (privacy policy/support URLs), #93 (Mac App
-  Store: sandbox, security-scoped bookmarks, helpers). macOS ships as a
-  Developer ID DMG.
+- Privacy policy and support pages: https://cdrake.github.io/neurovue/privacy
+  and `/support`. macOS ships as a Developer ID DMG and on the Mac App Store
+  (`scripts/build-mas.sh`); raise `bundle.macOS.bundleVersion` for each App
+  Store upload.
