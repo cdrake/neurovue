@@ -1445,7 +1445,8 @@ button {
   gap: 32px;
 }
 
-.nv-welcome-columns h3 {
+.nv-welcome-columns h3,
+.nv-welcome-slides h3 {
   margin: 0 0 10px;
   color: var(--muted);
   font-size: 0.75rem;
@@ -1519,6 +1520,85 @@ button {
 .nv-welcome-recent:disabled {
   cursor: default;
   opacity: 0.45;
+}
+
+.nv-welcome-slide-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+}
+
+.nv-welcome-slide-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.nv-welcome-slide-url > svg {
+  flex: none;
+  color: var(--amber);
+}
+
+.nv-welcome-slide-url .nv-text-input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+}
+
+.nv-welcome-slide-url .nv-welcome-action {
+  width: auto;
+}
+
+/* A microscopy slide fills the stage; the bar floats over its bottom edge. */
+.nv-slide-stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nv-slide-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.nv-slide-bar {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.nv-slide-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  margin-right: auto;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--ink);
+  font-size: 0.75rem;
+  padding: 4px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nv-slide-close {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: var(--panel-3);
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .nv-welcome-recents li {
