@@ -1550,6 +1550,12 @@ button {
   width: auto;
 }
 
+.nv-welcome-slide-credit {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 /* A microscopy slide fills the stage; the bar floats over its bottom edge. */
 .nv-slide-stage {
   position: relative;

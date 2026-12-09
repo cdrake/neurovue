@@ -308,6 +308,10 @@ function SlideSection({
           Open
         </button>
       </form>
+      <p className="nv-welcome-slide-credit">
+        Samples from the Image Data Resource (CC BY 4.0) and EMPIAR (CC0), via
+        Hugging Face. Needs an internet connection.
+      </p>
     </section>
   )
 }
