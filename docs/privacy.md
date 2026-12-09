@@ -4,7 +4,7 @@ title: NeuroVue Privacy Policy
 
 # NeuroVue Privacy Policy
 
-_Effective 20 November 2026_
+_Effective 9 December 2026_
 
 NeuroVue is a viewer for neuroimaging data on macOS, Windows, Linux, iPhone and
 iPad. It is built to keep your data on your device.
@@ -26,6 +26,13 @@ network. It happens only when you start it. The receiving device must turn on
 receiving and accept each transfer, and both screens show the same code. The
 transfer goes directly between the two devices and never through a server, and
 is encrypted with TLS 1.3. Matching codes mean no one sits in between.
+
+## Microscopy samples and URLs
+
+When you open a sample microscopy slide, NeuroVue downloads it from Hugging Face.
+When you open a slide by URL, it downloads it from that address. Like any web
+request, this shows the server your IP address. NeuroVue sends nothing else and
+uploads none of your files.
 
 ## AI agents (desktop)
 
