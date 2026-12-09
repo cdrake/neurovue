@@ -369,6 +369,14 @@ export class StageControls implements OverlayRenderer {
     this.controls.requestRedraw()
   }
 
+  /** Fold the tools away or bring them back, as the Tools button does. */
+  setToolsHidden(hidden: boolean): void {
+    this.paletteFolded = false
+    this.toolsHidden = hidden
+    this.layoutSignature = ''
+    this.controls.requestRedraw()
+  }
+
   private foldPalette(): void {
     this.paletteFolded = true
     this.layoutSignature = ''

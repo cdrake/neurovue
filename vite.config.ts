@@ -19,6 +19,7 @@ const tauriShims = {
   '@tauri-apps/api/core': 'core',
   '@tauri-apps/api/event': 'event',
   '@tauri-apps/api/webviewWindow': 'webviewWindow',
+  '@tauri-apps/api/window': 'window',
   '@tauri-apps/plugin-dialog': 'dialog',
 }
 

@@ -212,6 +212,8 @@ interface NiivueStageProps {
   backend: Backend
   clipPlanes: ClipPlane[]
   isActive: boolean
+  /** Presenting a deck: the stage's tools start folded away. */
+  isPresenting: boolean
   renderWheelMode: 'zoom' | 'clip-plane'
   viewMode: ViewModeId
   // Block (volume-chunk explode) settings, applied to every loaded layer: tile
@@ -816,6 +818,7 @@ export function NiivueStage({
   backend,
   clipPlanes,
   isActive,
+  isPresenting,
   renderWheelMode,
   viewMode,
   blocks,
@@ -882,6 +885,11 @@ export function NiivueStage({
   // The canvas-drawn controls (view mode, tools, sliders) for the current
   // viewer, and the state they last showed, for one made after it changed.
   const stageControlsRef = useRef<StageControls | null>(null)
+  const isPresentingRef = useRef(isPresenting)
+  isPresentingRef.current = isPresenting
+  useEffect(() => {
+    stageControlsRef.current?.setToolsHidden(isPresenting)
+  }, [isPresenting])
   const stageControlsInputRef = useRef<{
     state: StageControlsState
     actions: StageControlsActions
@@ -1075,6 +1083,7 @@ export function NiivueStage({
               (renderer) => register.call(nv, renderer),
             )
             stageControlsRef.current = stageControls
+            if (isPresentingRef.current) stageControls.setToolsHidden(true)
             const input = stageControlsInputRef.current
             if (input) stageControls.update(input.state, input.actions)
           }

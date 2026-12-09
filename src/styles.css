@@ -3329,6 +3329,12 @@ button {
   .nv-workbench:not(.is-controls-collapsed) .nv-controls {
     transform: translateX(0);
   }
+  /* Floating over a maximized/presented pane, it stays a drawer; no topbar shows. */
+  .nv-controls.is-floating {
+    top: env(safe-area-inset-top);
+    right: env(safe-area-inset-right);
+    width: min(86vw, 340px);
+  }
 
   /* Middle workspace shows only the viewer; the OSD desktop browser + splitter
      are desktop metaphors — on a phone the dataset drawer handles selection. */
@@ -3902,16 +3908,15 @@ button {
   gap: 6px;
 }
 
-/* Present mode: the viewer fills the window and the bar sits below the
-   stage, clear of the colorbar and slice slider drawn at the canvas foot. */
-.nv-app.is-presenting .nv-controls,
-.nv-app.is-presenting .nv-render-maximize {
+/* Present mode: the viewer fills the screen beside the floating controls
+   (collapsed on entry) and the bar sits below the stage, clear of the
+   colorbar and slice slider drawn at the canvas foot. */
+.nv-app.is-presenting .nv-render-maximize,
+.nv-app.is-presenting .nv-niivue-title {
   display: none;
 }
 
 .nv-app.is-presenting .nv-niivue-pane.is-maximized {
-  right: 0;
-  left: 0;
   display: flex;
   flex-direction: column;
 }
@@ -3964,5 +3969,16 @@ button {
   .nv-present-bar button {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* The bar's panel toggle is for phones, where collapsed controls leave no strip. */
+.nv-present-bar button.nv-mobile-only {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .nv-present-bar button.nv-mobile-only {
+    display: inline-flex;
   }
 }

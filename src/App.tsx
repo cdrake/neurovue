@@ -2,6 +2,7 @@ import type { RunStructured } from '@medview/neuroflow-react'
 import type { NiiVueLocation } from '@niivue/niivue'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ask } from '@tauri-apps/plugin-dialog'
 import {
   AlertTriangle,
@@ -1327,7 +1328,21 @@ export function App(): JSX.Element {
     const steps = deckSteps.filter((candidate) => candidate !== step)
     setDeck((current) => ({ ...current, steps }))
     setDeckStep((index) => Math.min(index, steps.length - 1))
-    if (steps.length === 0) setIsPresenting(false)
+    if (steps.length === 0) setPresenting(false)
+  }
+
+  // Present fills the screen with the controls collapsed (still expandable);
+  // leaving restores the panel as it was.
+  const controlsBeforePresentRef = useRef(false)
+  function setPresenting(on: boolean): void {
+    if (on === isPresenting) return
+    if (on) controlsBeforePresentRef.current = isControlsCollapsed
+    setIsControlsCollapsed(on || controlsBeforePresentRef.current)
+    setIsPresenting(on)
+    // Not every platform can go full screen (iOS is already); the app still presents.
+    getCurrentWindow()
+      .setFullscreen(on)
+      .catch(() => {})
   }
 
   function moveDeckStep(index: number, by: -1 | 1): void {
@@ -2954,7 +2969,10 @@ export function App(): JSX.Element {
                   <PresentBar
                     current={deckStep}
                     steps={deckSteps}
-                    onExit={() => setIsPresenting(false)}
+                    onExit={() => setPresenting(false)}
+                    onTogglePanel={() =>
+                      setIsControlsCollapsed((collapsed) => !collapsed)
+                    }
                     onShow={(index) => void showDeckStep(index)}
                   />
                 ) : null}
@@ -2977,6 +2995,7 @@ export function App(): JSX.Element {
                   viewTarget={viewTarget}
                   snapshotRef={stageSnapshotRef}
                   isActive={mouseContext === 'niivue'}
+                  isPresenting={isPresenting}
                   item={selected}
                   layers={renderLayers}
                   meshes={meshes}
@@ -3008,7 +3027,7 @@ export function App(): JSX.Element {
 
             <aside
               className={`nv-controls ${isControlsCollapsed ? 'is-collapsed' : ''} ${
-                isRenderMaximized ? 'is-floating' : ''
+                isRenderMaximized || isPresenting ? 'is-floating' : ''
               }`}
             >
               <div className="nv-controls-toolbar">
@@ -3119,7 +3138,7 @@ export function App(): JSX.Element {
                       }
                       onMove={moveDeckStep}
                       onPresent={() => {
-                        setIsPresenting(true)
+                        setPresenting(true)
                         void showDeckStep(Math.max(deckStep, 0))
                       }}
                       onRemove={removeDeckStep}
