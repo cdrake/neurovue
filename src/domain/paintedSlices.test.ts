@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { markPaintedSlices, sliceRuns } from './paintedSlices'
+import {
+  countPaintedSlices,
+  markPaintedSlices,
+  sliceRuns,
+} from './paintedSlices'
 
 describe('painted slices', () => {
   // 3x4x5 RAS grid; voxel (x, y, z) at x + 3y + 12z.
@@ -42,5 +46,13 @@ describe('painted slices', () => {
       [1, 1],
       [3, 3],
     ])
+  })
+
+  test('counts ink per slice within a run', () => {
+    const extra = img.slice()
+    extra[0 + 3 * 0 + 12 * 2] = 3 // (0, 0, 2)
+    const counts = new Uint32Array(5)
+    countPaintedSlices(counts, extra, dims, 2, [1, 2])
+    expect([...counts]).toEqual([0, 1, 2, 0, 0])
   })
 })

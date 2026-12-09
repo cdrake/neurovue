@@ -524,7 +524,7 @@ async fn send_drawing_to_device(
 }
 
 /// Lays a received drawing over the volume it was drawn on (see
-/// volumetric_server::attach_drawing) and returns the new volume's id.
+/// volumetric_server::attach_drawing) and returns the new volume's id and focus.
 #[tauri::command]
 async fn attach_drawing(
     window: tauri::Window,
@@ -533,7 +533,7 @@ async fn attach_drawing(
     base_id: String,
     base_sha256: String,
     base_label: String,
-) -> Result<String, String> {
+) -> Result<volumetric_server::AttachedDrawing, String> {
     let server = state.server(window.label());
     tauri::async_runtime::spawn_blocking(move || {
         volumetric_server::attach_drawing(

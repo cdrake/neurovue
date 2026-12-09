@@ -451,12 +451,13 @@ export async function sendDrawingToDevice(params: {
   }
 }
 
-/** Lays a received drawing over its base volume; returns the new volume id. */
+/** Lays a received drawing over its base volume: the new volume id, and a
+ * point (mm) where its ink shows, null when blank. */
 export async function attachDrawing(params: {
   drawingPath: string
   base: DrawingBase
-}): Promise<string> {
-  return invoke<string>('attach_drawing', {
+}): Promise<{ id: string; focusMm: [number, number, number] | null }> {
+  return invoke('attach_drawing', {
     drawingPath: params.drawingPath,
     baseId: params.base.id,
     baseSha256: params.base.sha256,

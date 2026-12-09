@@ -52,7 +52,11 @@ import type {
 import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import type { MeshLayer } from '../domain/meshes'
-import { markPaintedSlices, sliceRuns } from '../domain/paintedSlices'
+import {
+  countPaintedSlices,
+  markPaintedSlices,
+  sliceRuns,
+} from '../domain/paintedSlices'
 import { FIT_2D, primaryDragMode2D, tipShowsAfter } from '../domain/panZoom2D'
 import { listenToPencil, pencilFeedback } from '../domain/pencil'
 import { attachPointLabels } from '../domain/pointLabels'
@@ -2415,30 +2419,66 @@ export function NiivueStage({
     }
     const dims = [dimsRAS[1], dimsRAS[2], dimsRAS[3]] as const
     const flags = new Uint8Array(dims[sliceAxis])
-    loadedLayerIdsRef.current.forEach((id, index) => {
+    for (const { img, start, steps } of drawingLayerImages())
+      markPaintedSlices(flags, img, dims, sliceAxis, start, steps)
+    setLayerSliceFlags(flags)
+  }, [sliceAxis, loadedVersion])
+
+  // The loaded drawing layers' voxels, with each one's RAS mapping (see
+  // markPaintedSlices).
+  function drawingLayerImages(): {
+    img: ArrayLike<number>
+    start?: number
+    steps?: [number, number, number]
+  }[] {
+    const nv = nvRef.current
+    const dimsRAS = nv?.volumes?.[0]?.dimsRAS
+    if (!nv || !dimsRAS) return []
+    return loadedLayerIdsRef.current.flatMap((id, index) => {
       const layer = layers.find((candidate) => candidate.item.id === id)
       const volume = nv.volumes?.[index]
       if (layer?.item.derivation?.operation !== 'drawing' || !volume?.img)
-        return
+        return []
       // shortcut: only drawings on the base's RAS grid (the Mac pads them to it); resample others if needed.
-      if (volume.dimsRAS?.join() !== dimsRAS.join()) return
+      if (volume.dimsRAS?.join() !== dimsRAS.join()) return []
       const { permRAS, img2RASstart, img2RASstep } = volume
       const isRAS = !permRAS || permRAS.join() === '1,2,3'
-      if (isRAS || !img2RASstart || !img2RASstep) {
-        markPaintedSlices(flags, volume.img, dims, sliceAxis)
-      } else {
-        markPaintedSlices(
-          flags,
-          volume.img,
-          dims,
-          sliceAxis,
-          img2RASstart[0] + img2RASstart[1] + img2RASstart[2],
-          [img2RASstep[0], img2RASstep[1], img2RASstep[2]],
-        )
-      }
+      if (isRAS || !img2RASstart || !img2RASstep) return [{ img: volume.img }]
+      return [
+        {
+          img: volume.img,
+          start: img2RASstart[0] + img2RASstart[1] + img2RASstart[2],
+          steps: [img2RASstep[0], img2RASstep[1], img2RASstep[2]],
+        },
+      ]
     })
-    setLayerSliceFlags(flags)
-  }, [sliceAxis, loadedVersion])
+  }
+
+  // A tap on a slider mark goes to the run's slice with the most ink, so a
+  // drawing whose strokes cross many slices is found at its outline.
+  function goToMarkedInk(slice: number): void {
+    const run = sliceMarks.find(
+      ([first, last]) => first <= slice && slice <= last,
+    )
+    const dimsRAS = nvRef.current?.volumes?.[0]?.dimsRAS
+    if (!run || sliceAxis === undefined || !dimsRAS) return
+    const dims = [dimsRAS[1], dimsRAS[2], dimsRAS[3]] as const
+    const counts = new Uint32Array(dims[sliceAxis])
+    const live = nvRef.current?.drawingVolume?.img
+    const images = live
+      ? [...drawingLayerImages(), { img: live }]
+      : drawingLayerImages()
+    for (const { img, start, steps } of images)
+      countPaintedSlices(counts, img, dims, sliceAxis, run, start, steps)
+    let busiest = run[0]
+    for (let s = run[0]; s <= run[1]; s++)
+      if (counts[s] > counts[busiest]) busiest = s
+    // The press already moved the crosshair to `slice`, maybe before React's
+    // `location` caught up, so step from there rather than via pageToSlice.
+    const step: [number, number, number] = [0, 0, 0]
+    step[sliceAxis] = busiest - slice
+    if (step[sliceAxis]) nvRef.current?.moveCrosshairInVox?.(...step)
+  }
 
   // Loaded drawing layers plus the live drawing, so a drawing made on
   // another slice (or another device) can be found on the slider.
@@ -2626,6 +2666,7 @@ export function NiivueStage({
     wandTolerance: setWandTolerance,
     wandVolume: setWandVolume,
     slice: pageToSlice,
+    sliceMarkTap: goToMarkedInk,
     clipPlane: (id) => onClipPlaneActivate?.(id),
     clipDepth: (id, depth) => {
       // Dragging the slider makes its plane active, as clicking its chip does.
