@@ -18,6 +18,41 @@ import { provideStageControls } from './stageControlSurface'
 
 type RGBA = readonly [number, number, number, number]
 
+// A press that moves less than this (canvas px) is a tap, not a drag.
+const TAP_SLOP = 10
+
+/** Sliders that also report a tap (press and release in place). */
+export class TappableSliderOverlay extends UIKitSliderOverlay {
+  onTap: ((id: string, value: number) => void) | null = null
+  private press: { id: string; x: number; y: number } | null = null
+
+  override pointerDown(x: number, y: number): boolean {
+    const id = this.hitEntry(x, y)?.spec.id
+    const handled = super.pointerDown(x, y)
+    this.press = handled && id ? { id, x, y } : null
+    return handled
+  }
+
+  override pointerUp(x: number, y: number): boolean {
+    const handled = super.pointerUp(x, y)
+    const press = this.press
+    this.press = null
+    const value = press && this.getValue(press.id)
+    if (
+      press &&
+      value != null &&
+      Math.hypot(x - press.x, y - press.y) < TAP_SLOP
+    )
+      this.onTap?.(press.id, value)
+    return handled
+  }
+
+  override pointerCancel(): void {
+    this.press = null
+    super.pointerCancel()
+  }
+}
+
 // The app's dark palette (styles.css): panel, muted ink, amber accent.
 const PANEL: RGBA = [0.067, 0.067, 0.059, 0.86]
 const HOVER: RGBA = [0.13, 0.125, 0.09, 0.92]
@@ -231,6 +266,8 @@ export interface StageControlsActions {
   wandTolerance(tolerance: number): void
   wandVolume(volume: boolean): void
   slice(index: number): void
+  /** A tap on the slice slider: on a mark, go to that run's busiest slice. */
+  sliceMarkTap(index: number): void
   clipPlane(id: string): void
   clipDepth(id: string, depth: number): void
 }
@@ -248,7 +285,7 @@ export class StageControls implements OverlayRenderer {
   private readonly controls = new UIKitControls()
   private readonly buttons: UIKitButtonOverlay
   private readonly segmenteds: UIKitSegmentedOverlay
-  private readonly sliders: UIKitSliderOverlay
+  private readonly sliders: TappableSliderOverlay
   private readonly palette: UIKitToolPaletteOverlay
   private state: StageControlsState | null = null
   private actions: StageControlsActions | null = null
@@ -271,10 +308,13 @@ export class StageControls implements OverlayRenderer {
       cssUnits: true,
       style: SEGMENTED_STYLE,
     })
-    this.sliders = new UIKitSliderOverlay(font, {
+    this.sliders = new TappableSliderOverlay(font, {
       cssUnits: true,
       style: SLIDER_STYLE,
     })
+    this.sliders.onTap = (id, value) => {
+      if (id === 'slice') this.actions?.sliceMarkTap(value)
+    }
     this.palette = new UIKitToolPaletteOverlay(font, {
       cssUnits: true,
       style: PALETTE_STYLE,

@@ -1525,14 +1525,15 @@ pub fn export_drawing_bundle(
 /// Lays a returned drawing (`drawing`, a NIfTI label map from a drawing
 /// bundle) over the volume it was drawn on, as a volume derived from it. The
 /// base must be the very file sent: same id in this dataset, same bytes.
-/// Returns the new volume's id; the error is a sentence for the status line.
+/// Returns the new volume's id and where its ink is; the error is a sentence
+/// for the status line.
 pub fn attach_drawing(
     handle: &ServerHandle,
     drawing: &FsPath,
     base_id: &str,
     base_sha256: &str,
     base_label: &str,
-) -> Result<String, String> {
+) -> Result<AttachedDrawing, String> {
     let source = lock_recover(&handle.volumes)
         .iter()
         .find(|volume| volume.id == base_id)
@@ -1567,9 +1568,53 @@ pub fn attach_drawing(
         .expect("an unused name");
     let bytes = drawing_on_base_grid(drawing, &source)
         .map_err(|why| format!("The drawing doesn't fit {base_label}: {why}."))?;
-    fs::write(&dest, bytes)
+    fs::write(&dest, &bytes)
         .map_err(|error| format!("attach_drawing: {}: {error}", dest.display()))?;
-    register_derived_volume(handle, &source, &dest, "drawing")
+    let id = register_derived_volume(handle, &source, &dest, "drawing")?;
+    Ok(AttachedDrawing {
+        id,
+        focus_mm: drawing_focus_mm(&bytes),
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachedDrawing {
+    id: String,
+    /// Where to look so the drawing shows: the received view may be on any slice.
+    focus_mm: Option<[f64; 3]>,
+}
+
+/// The busiest slice along each axis of a uint8 label map, in world mm: a
+/// point every 2D view of it shows ink on. None when nothing is drawn.
+fn drawing_focus_mm(nifti: &[u8]) -> Option<[f64; 3]> {
+    let header: &[u8; 348] = nifti.get(..348)?.try_into().ok()?;
+    let parsed = parse_nifti_header(header)?;
+    if parsed.bitpix != 8 {
+        return None;
+    }
+    let [nx, ny, nz] = parsed.shape.map(usize::from);
+    let voxels = nifti.get(parsed.vox_offset..parsed.vox_offset + nx * ny * nz)?;
+    let mut counts = [vec![0usize; nx], vec![0usize; ny], vec![0usize; nz]];
+    for (i, _) in voxels.iter().enumerate().filter(|(_, &v)| v != 0) {
+        counts[0][i % nx] += 1;
+        counts[1][(i / nx) % ny] += 1;
+        counts[2][i / (nx * ny)] += 1;
+    }
+    let busiest = |c: &[usize]| {
+        c.iter()
+            .enumerate()
+            .max_by_key(|(_, &n)| n)
+            .filter(|(_, &n)| n > 0)
+            .map(|(i, _)| i as f64)
+    };
+    let voxel = [
+        busiest(&counts[0])?,
+        busiest(&counts[1])?,
+        busiest(&counts[2])?,
+    ];
+    let affine = nifti_affine(header);
+    Some(affine.map(|row| row[0] * voxel[0] + row[1] * voxel[1] + row[2] * voxel[2] + row[3]))
 }
 
 /// The drawing on `base`'s grid: as it came when drawn on the base itself, or
@@ -5921,6 +5966,13 @@ mod tests {
         assert_eq!(voxels.iter().filter(|v| **v == 7).count(), 8);
         assert_eq!(voxels[(3 * 5 + 2) * 4 + 1], 7);
         assert_eq!(voxels[(4 * 5 + 3) * 4 + 2], 7);
+
+        // Its focus is the ink's busiest slices, in the base's mm.
+        let mut one = out.clone();
+        one[352..].fill(0);
+        assert_eq!(drawing_focus_mm(&one), None);
+        one[352 + (3 * 5 + 2) * 4 + 1] = 1;
+        assert_eq!(drawing_focus_mm(&one), Some([-8.0, 4.0, 6.0]));
 
         // Off by half a voxel: not a block of it.
         fs::write(

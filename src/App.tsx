@@ -2131,7 +2131,7 @@ export function App(): JSX.Element {
     }
     // Checking it's the same file reads the whole base volume.
     setStatus(`Adding the drawing over ${base.label}…`)
-    const volumeId = await attachDrawing({
+    const { id: volumeId, focusMm } = await attachDrawing({
       drawingPath: `${bundle.bundlePath}/${drawing.data}`,
       base,
     })
@@ -2147,6 +2147,7 @@ export function App(): JSX.Element {
     }))
     setOverlayIds((current) => new Set(current).add(volumeId))
     setSelectedId(base.id)
+    if (focusMm) setCrosshairTarget({ mm: focusMm })
     setStatus(`Added the drawing over ${base.label}.`, 'success')
     return true
   }

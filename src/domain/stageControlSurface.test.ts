@@ -69,6 +69,7 @@ function recorder(): { calls: string[]; actions: StageControlsActions } {
     slice: log('slice'),
     clipPlane: log('clipPlane'),
     clipDepth: log('clipDepth'),
+    sliceMarkTap: log('sliceMarkTap'),
     magnify: log('magnify'),
     magnifyZoom: log('magnifyZoom'),
   } as StageControlsActions

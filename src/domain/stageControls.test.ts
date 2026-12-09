@@ -306,3 +306,39 @@ test('a palette pick lets go of the arrow keys', () => {
   expect(picked).toEqual(['wand'])
   expect(palette.keyDown({ key: 'ArrowRight' })).toBe(false)
 })
+
+test('a slider reports a tap but not a drag', async () => {
+  const { TappableSliderOverlay } = await import('./stageControls')
+  const font = {
+    metrics: {
+      distanceRange: 4,
+      size: 32,
+      textureSize: [64, 64],
+      glyphs: new Map(),
+    },
+    image: {},
+  }
+  const sliders = new TappableSliderOverlay(font as never)
+  const taps: number[] = []
+  sliders.onTap = (_, value) => taps.push(value)
+  sliders.addSlider({
+    id: 'slice',
+    x: 0,
+    y: 0,
+    width: 200,
+    min: 0,
+    max: 9,
+    step: 1,
+    value: 0,
+  })
+  const { rail } = sliders.getLayout('slice') as {
+    rail: { x0: number; x1: number; cy: number }
+  }
+  const at = (v: number) => rail.x0 + ((rail.x1 - rail.x0) * v) / 9
+  sliders.pointerDown(at(6), rail.cy)
+  sliders.pointerUp(at(6) + 2, rail.cy)
+  sliders.pointerDown(at(2), rail.cy)
+  sliders.pointerMove(at(4), rail.cy)
+  sliders.pointerUp(at(4), rail.cy)
+  expect(taps).toEqual([6])
+})

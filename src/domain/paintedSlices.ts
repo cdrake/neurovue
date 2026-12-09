@@ -42,3 +42,29 @@ export function sliceRuns(flags: Uint8Array): [number, number][] {
   })
   return runs
 }
+
+/**
+ * Adds each slice's nonzero voxel count to `counts`, for slices `first` to
+ * `last` along `axis`; `start` and `steps` as in markPaintedSlices.
+ */
+export function countPaintedSlices(
+  counts: Uint32Array,
+  img: ArrayLike<number>,
+  dims: Triple,
+  axis: number,
+  [first, last]: readonly [number, number],
+  start = 0,
+  steps: Triple = [1, dims[0], dims[0] * dims[1]],
+): void {
+  const [u, v] = [0, 1, 2].filter((a) => a !== axis)
+  for (let slice = first; slice <= last; slice++) {
+    const base = start + slice * steps[axis]
+    let count = 0
+    for (let j = 0; j < dims[v]; j++) {
+      const row = base + j * steps[v]
+      for (let i = 0; i < dims[u]; i++)
+        if (img[row + i * steps[u]] !== 0) count++
+    }
+    counts[slice] += count
+  }
+}
