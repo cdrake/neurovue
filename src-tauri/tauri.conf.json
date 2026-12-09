@@ -23,9 +23,9 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "script-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* data: blob: https:",
         "img-src": "'self' http://127.0.0.1:* data: blob:",
         "font-src": "'self' data:",
         "worker-src": "'self' blob:",
@@ -35,9 +35,9 @@
       },
       "devCsp": {
         "default-src": "'self'",
-        "script-src": "'self' 'unsafe-eval'",
+        "script-src": "'self' 'unsafe-eval' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* data: blob: https:",
         "img-src": "'self' http://127.0.0.1:* data: blob:",
         "font-src": "'self' data:",
         "worker-src": "'self' blob:",

@@ -92,6 +92,7 @@ import {
   type ViewModeId,
 } from './components/NiivueStage'
 import { RenderShadingSection } from './components/RenderShadingSection'
+import { SlideStage } from './components/SlideStage'
 import { TerminalPanel } from './components/TerminalPanel'
 import { VolumeFilterPanel } from './components/VolumeFilterPanel'
 import { WelcomeScreen } from './components/WelcomeScreen'
@@ -398,6 +399,8 @@ const PipelineViewHost = lazy(() =>
 export function App(): JSX.Element {
   const splitRef = useRef<HTMLElement | null>(null)
   const [backend, setBackend] = useState<Backend>(preferredBackend)
+  // A microscopy slide shown in place of the Welcome screen.
+  const [slideUrl, setSlideUrl] = useState<string | null>(null)
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -2224,6 +2227,10 @@ export function App(): JSX.Element {
       ? `Reopening ${recentDatasetLabel(reopeningPath)}…`
       : null
   const showWelcome = welcomeOpeningLabel !== null || !isWorkspaceVisible
+  // Opening a dataset replaces the slide.
+  useEffect(() => {
+    if (!showWelcome) setSlideUrl(null)
+  }, [showWelcome])
 
   return (
     <main
@@ -2678,7 +2685,13 @@ export function App(): JSX.Element {
         onClose={() => setIsNoticesOpen(false)}
       />
 
-      {showWelcome ? (
+      {slideUrl && showWelcome ? (
+        <SlideStage
+          backend={backend}
+          url={slideUrl}
+          onClose={() => setSlideUrl(null)}
+        />
+      ) : showWelcome ? (
         <WelcomeScreen
           busy={isBusyOpening}
           openingLabel={welcomeOpeningLabel}
@@ -2692,6 +2705,7 @@ export function App(): JSX.Element {
           onOpenMesh={() => void loadMeshes()}
           onOpenRecent={(path) => void openRecentEntry(path)}
           onOpenSample={samplePath ? () => void openSampleDataset() : null}
+          onOpenSlide={setSlideUrl}
           onRemoveRecent={removeRecent}
           onShowNotices={() => setIsNoticesOpen(true)}
           onReopenLastChange={setReopenLast}

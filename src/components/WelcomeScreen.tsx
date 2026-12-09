@@ -5,13 +5,16 @@ import {
   Folder,
   FolderOpen,
   Laptop,
+  Link,
   LoaderCircle,
+  Microscope,
   PackageOpen,
   Shapes,
   X,
 } from 'lucide-react'
-import type { JSX, ReactNode } from 'react'
+import { type JSX, type ReactNode, useState } from 'react'
 import { isBundlePath, isDocumentPath } from '../domain/bundle'
+import { SAMPLE_SLIDES } from '../domain/slides'
 import { recentDatasetLabel } from '../hooks/useRecentDatasets'
 import { WelcomeTip } from './WelcomeTip'
 
@@ -31,6 +34,7 @@ export function WelcomeScreen({
   onOpenMesh,
   onOpenRecent,
   onOpenSample,
+  onOpenSlide,
   onRemoveRecent,
   onReopenLastChange,
   onReceive,
@@ -50,6 +54,8 @@ export function WelcomeScreen({
   onOpenRecent: (path: string) => void
   /** Null when this build ships no sample. */
   onOpenSample: (() => void) | null
+  /** Shows a 2D microscopy slide by URL: OME-Zarr or Deep Zoom. */
+  onOpenSlide: (url: string) => void
   onRemoveRecent: (path: string) => void
   onReopenLastChange: (reopen: boolean) => void
   /** Set on an iPad not yet receiving sends from a Mac. */
@@ -177,6 +183,8 @@ export function WelcomeScreen({
           </section>
         </div>
 
+        <SlideSection busy={busy} onOpenSlide={onOpenSlide} />
+
         <label className="nv-welcome-reopen">
           <input
             checked={reopenLast}
@@ -249,6 +257,58 @@ function WelcomeAction({
         <small>{hint}</small>
       </span>
     </button>
+  )
+}
+
+function SlideSection({
+  busy,
+  onOpenSlide,
+}: {
+  busy: boolean
+  onOpenSlide: (url: string) => void
+}): JSX.Element {
+  const [url, setUrl] = useState('')
+  return (
+    <section aria-labelledby="nv-welcome-slides" className="nv-welcome-slides">
+      <h3 id="nv-welcome-slides">Microscopy</h3>
+      <div className="nv-welcome-slide-samples">
+        {SAMPLE_SLIDES.map((sample) => (
+          <WelcomeAction
+            disabled={busy}
+            hint={sample.hint}
+            icon={<Microscope aria-hidden="true" size={16} />}
+            key={sample.url}
+            label={sample.label}
+            onClick={() => onOpenSlide(sample.url)}
+          />
+        ))}
+      </div>
+      <form
+        className="nv-welcome-slide-url"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (URL.canParse(url.trim())) onOpenSlide(url.trim())
+        }}
+      >
+        <Link aria-hidden="true" size={16} />
+        <input
+          aria-label="OME-Zarr or Deep Zoom URL"
+          className="nv-text-input"
+          disabled={busy}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder="https://…/image.ome.zarr or .dzi"
+          type="url"
+          value={url}
+        />
+        <button
+          className="nv-welcome-action"
+          disabled={busy || !URL.canParse(url.trim())}
+          type="submit"
+        >
+          Open
+        </button>
+      </form>
+    </section>
   )
 }
 

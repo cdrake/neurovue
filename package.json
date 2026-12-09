@@ -23,6 +23,7 @@
   "dependencies": {
     "@medview/neuroflow-react": "^0.3.0",
     "@niivue/niivue": "1.0.0-rc.263",
+    "@niivue/nv-ext-tile": "1.0.0-rc.172",
     "@niivue/nv-mcp": "1.0.0-rc.264",
     "@niivue/uikit": "1.0.0-rc.251",
     "@tauri-apps/api": "~2.11.0",
