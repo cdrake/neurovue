@@ -157,6 +157,7 @@ import {
   isBundledSampleDataset,
   openOverlayVolume,
   resolveRuntimeCapabilities,
+  SERVER_REQUEST_TIMEOUT_MS,
   truncationNotice,
   volumeCountLabel,
 } from './domain/desktop'
@@ -799,7 +800,8 @@ export function App(): JSX.Element {
   // biome-ignore lint/correctness/useExhaustiveDependencies: datasetRevision is the trigger; overlay ids are path-derived, so a new dataset can reuse them.
   useEffect(() => setNeuroflowRuns({}), [datasetRevision])
 
-  const { metadata, metadataStatus } = useVolumeMetadata(selected)
+  const { metadata, metadataStatus, metadataFailed, retryMetadata } =
+    useVolumeMetadata(selected)
   const renderLayers = useMemo<NiivueRenderLayer[]>(() => {
     if (!selected || selected.id === removedBaseId) return []
 
@@ -3238,8 +3240,10 @@ export function App(): JSX.Element {
                     />
                     {isExpress ? null : (
                       <MetadataPanel
+                        failed={metadataFailed}
                         item={selected}
                         metadata={metadata}
+                        onRetry={retryMetadata}
                         status={metadataStatus}
                       />
                     )}
@@ -4252,6 +4256,10 @@ function WindowControl({
       onChange(itemId, min, max)
     }
   }, [minText, maxText, resolvedMax, isThreshold])
+  const inverted =
+    minText.trim() !== '' &&
+    maxText.trim() !== '' &&
+    Number(minText) >= Number(maxText)
 
   return (
     <div className="nv-window-control">
@@ -4263,6 +4271,8 @@ function WindowControl({
         <label className="nv-field">
           <span>{minLabel}</span>
           <input
+            aria-describedby={inverted ? `${itemId}-window-error` : undefined}
+            aria-invalid={inverted}
             aria-label={`${minLabel} for ${label}`}
             className="nv-text-input"
             inputMode="decimal"
@@ -4275,6 +4285,7 @@ function WindowControl({
         <label className="nv-field">
           <span>Max</span>
           <input
+            aria-invalid={inverted}
             aria-label={`Window maximum for ${label}`}
             className="nv-text-input"
             inputMode="decimal"
@@ -4294,6 +4305,15 @@ function WindowControl({
           Auto
         </button>
       </div>
+      {inverted ? (
+        <p
+          className="nv-field-error"
+          id={`${itemId}-window-error`}
+          role="alert"
+        >
+          Min must be below Max; the window is unchanged.
+        </p>
+      ) : null}
       {isThreshold &&
       resolved &&
       Number.isFinite(resolved.robustMin) &&
@@ -4480,11 +4500,15 @@ function CrosshairPanel({
 }
 
 function MetadataPanel({
+  failed,
   item,
   metadata,
+  onRetry,
   status,
 }: {
+  failed: boolean
   item: DesktopItem | null
+  onRetry: () => void
   metadata: VolumeMetadata | null
   status: string
 }): JSX.Element {
@@ -4499,7 +4523,18 @@ function MetadataPanel({
       </h2>
       {item ? (
         <>
-          <p>{status}</p>
+          <p className={failed ? 'nv-field-error' : undefined}>
+            {status}{' '}
+            {failed ? (
+              <button
+                className="nv-filter-clear"
+                onClick={onRetry}
+                type="button"
+              >
+                Retry
+              </button>
+            ) : null}
+          </p>
           {metadata?.sourcePath ? (
             <dl>
               <dt>Source</dt>
@@ -5338,6 +5373,7 @@ async function savePatch(
       // Under NeuroFlow the server writes review.state.json from it.
       view,
     }),
+    signal: AbortSignal.timeout(SERVER_REQUEST_TIMEOUT_MS),
   })
   if (!response.ok) {
     throw new Error(

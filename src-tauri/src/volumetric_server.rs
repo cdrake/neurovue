@@ -4087,21 +4087,20 @@ fn read_nifti_file(path: &FsPath) -> Option<(NiftiHeader, Vec<u8>)> {
     let header = parse_nifti_header(&header_bytes)?;
     let spatial_voxels = spatial_voxels_within(&header, &header_bytes, max_source_voxels())?;
 
-    let bytes = if is_gzipped_nifti(path) {
-        // A gzip bomb can claim a small header and inflate far past it: stop at
-        // the widest voxel (16-byte complex) in every frame, plus room for header
-        // extensions. All frames, even where the ceiling counts one: 4D is read whole.
-        let all_voxels = spatial_voxels.checked_mul(nifti_frame_count(&header_bytes)?)? as u64;
-        let limit = all_voxels.saturating_mul(16).saturating_add(1 << 20);
-        let mut bytes = Vec::new();
-        GzDecoder::new(File::open(path).ok()?)
-            .take(limit)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        bytes
+    // Stop at the widest voxel (16-byte complex) in every frame, plus room for
+    // header extensions: a gzip bomb, or a plain file with gigabytes appended
+    // after a small header, can't read past what the header declares. All
+    // frames, even where the ceiling counts one: 4D is read whole.
+    let all_voxels = spatial_voxels.checked_mul(nifti_frame_count(&header_bytes)?)? as u64;
+    let limit = all_voxels.saturating_mul(16).saturating_add(1 << 20);
+    let file = File::open(path).ok()?;
+    let reader: Box<dyn Read> = if is_gzipped_nifti(path) {
+        Box::new(GzDecoder::new(file))
     } else {
-        fs::read(path).ok()?
+        Box::new(file)
     };
+    let mut bytes = Vec::new();
+    reader.take(limit).read_to_end(&mut bytes).ok()?;
 
     if bytes.len() < 348 {
         return None;
@@ -5994,6 +5993,20 @@ mod tests {
         } else {
             fs::write(path, bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn plain_nifti_read_stops_at_the_declared_extent() {
+        let dir = scratch_dir("nifti-appended");
+        let path = dir.join("padded.nii");
+        write_nifti(&path, [4, 4, 4], 7);
+        // A valid header followed by far more data than it declares.
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&vec![0u8; 3 << 20]).unwrap();
+        drop(file);
+        let (_, bytes) = read_nifti_file(&path).unwrap();
+        assert!(bytes.len() <= 64 * 16 + (1 << 20));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn manifest_urls(volume: &VolumeEntry) -> Vec<String> {

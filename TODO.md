@@ -210,9 +210,8 @@ still the separate dataset-acquisition item below.
 - [x] **[P3] (S) Remaining lock-poison sites.** `patch` and `pyramid_locks` still
   use `.lock().ok()` (they degrade gracefully). Convert to `lock_recover` for
   consistency if desired.
-- [~] **[P2] (S) Bound the NIfTI file read to the declared voxel extent.** Gzip
-  inflate is capped. Left: uncompressed `.nii` still `fs::read`s the whole file;
-  cap it at `vox_offset + prod(shape) * bytes_per_voxel`.
+- [x] **[P2] (S) Bound the NIfTI file read to the declared voxel extent.** Done:
+  gzip and plain `.nii` reads both stop at the declared voxels × 16 B + 1 MiB.
 
 ## Frontend refactor
 
@@ -593,24 +592,16 @@ under "Backend correctness / hardening". These are the frontend/UX findings.
 
 ### Robustness — don't let failures go silent or hang
 
-- [ ] **[P1] (S) Timeouts + abort on every server fetch.** Manifest, version,
-  metadata, volume-file, and savePatch fetches have no timeout or `AbortSignal`
-  (`domain/desktop.ts:193-215`, `NiivueStage.tsx:862-876`, `App.tsx:2281-2298`).
-  If the local server stalls, the UI hangs on a spinner with no recovery. Wrap
-  fetches in a shared `fetchWithTimeout` (AbortController) and surface a
-  retryable error. Keep it transport-agnostic for the mobile IPC seam.
-- [ ] **[P2] (S) Inverted intensity window is silently discarded.** `WindowControl`
-  only calls `onChange` when `min < max` (`App.tsx:1449`); typing `min ≥ max`
-  looks accepted but is dropped with no cue. Show an inline invalid state (and
-  the same input has no live validation — `App.tsx:1468-1486`).
-- [ ] **[P2] (S) Don't cache failed atlas-colormap fetches forever.**
-  `atlasColorMapCache` (`NiivueStage.tsx:898-904`) caches rejected promises with
-  no TTL, so one transient failure permanently kills atlas labels for all
-  volumes until reload. Cache successes only; let failures retry.
-- [ ] **[P2] (S) Distinguish "metadata failed" from "not loaded yet."**
-  `useVolumeMetadata` (`useVolumeMetadata.ts:30-31`) collapses errors into a
-  bare status, so a failed fetch reads identically to "n/a / loading." Add a
-  distinct error state (with retry).
+- [x] **[P1] (S) Timeouts + abort on every server fetch.** Done: manifest,
+  version, metadata and savePatch use `AbortSignal.timeout(SERVER_REQUEST_TIMEOUT_MS)`
+  (30 s). Volume-file loads keep their cancel signal only: large volumes can
+  legitimately take longer.
+- [x] **[P2] (S) Inverted intensity window is silently discarded.** Done: both
+  inputs go `aria-invalid` with an inline "Min must be below Max" message.
+- [x] **[P2] (S) Don't cache failed atlas-colormap fetches forever.** Done: a
+  rejected fetch is evicted, so the next render retries.
+- [x] **[P2] (S) Distinguish "metadata failed" from "not loaded yet."** Done:
+  `useVolumeMetadata` reports `metadataFailed`; the panel shows the error with Retry.
 - [ ] **[P3] (S) Go-to crosshair: show when a coordinate is out of bounds.**
   The go-to fields validate finite but not bounds (`App.tsx:1602-1607`); NiiVue
   snaps out-of-range input to the nearest voxel with no feedback, so the user
@@ -672,8 +663,8 @@ because bundle filenames are pre-uniquified).
   use a unique temp name or a lock.
 - [ ] **[P3] (S) Harden `percent_decode` for malformed/double-encoded URLs.**
   `percent_decode` (`dataset.rs`) leaves malformed `%ZZ` as-is and single-decodes,
-  so `%252F` survives as an encoded separator; reject/normalize. Also an
-  off-by-one: `i + 2 < len` skips a `%XX` at the very end (should be `<=`).
+  so `%252F` survives as an encoded separator; reject/normalize. Low impact: iOS
+  hands over singly encoded Inbox paths.
 
 ## Housekeeping
 

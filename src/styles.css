@@ -2982,6 +2982,16 @@ button {
   border-color: var(--green);
 }
 
+.nv-text-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.nv-field-error {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
 .nv-path-picker {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 34px;
