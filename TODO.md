@@ -13,12 +13,9 @@ Three planning passes (solidify / provenance / per-device+iPad). Full narrative 
 sequencing in `docs/roadmap.md`; provenance detail in `docs/provenance.md`. The
 **new, high-leverage** items surfaced (existing items are elsewhere in this file):
 
-- [ ] **[P1] (M) Layer-role → NiiVue volume-index map.** `layers.map((l,i)=>
-  setVolume(i,…))` (`NiivueStage.tsx:416,459,1067`) couples array position to
-  NiiVue's volume index (setVolume/setColormapLabel/clip/atlas) **and** the
-  export/import role→position assignment. A reorder or mid-op mutation silently
-  renders the wrong volume. Introduce `LayerRole {Base,Overlay,Atlas}` + an
-  id→volumeIndex table as the single source of truth. Top architectural fragility.
+- [x] **[P1] (M) Layer-role → NiiVue volume-index map.** Done (7a7c553): layers
+  map to NiiVue volumes by item id (`loadedLayerIdsRef`), roles via `kind` +
+  `isAtlas`, bundles store layers by id.
 - [ ] **[P1] (M) Replace the single 700px breakpoint with a 3-tier `ResizeObserver`
   model** (`compact`/`medium`/`expanded`), tier from the app-root element width
   (not `matchMedia` read once at mount — also the cold-boot race + Split-View/
@@ -29,26 +26,24 @@ sequencing in `docs/roadmap.md`; provenance detail in `docs/provenance.md`. The
   (`VolumeFilterPanel` list + `DatasetDesktop` OSD grid) compete for the middle;
   phone just deletes the OSD. Make the drawer the primary index and the OSD an
   on-demand gallery/lightbox toggle, not a permanent half-workspace.
-- [ ] **[P2] (M) Provenance Phase 1a — manifest v2 `generatedBy`.** Smallest first
-  increment: emit per-volume BIDS `generatedBy` from the existing
-  `VolumeDerivation`, bump `nvbundle`→`"2"`, add JS types. Then the PROV-JSON block
-  and SHA-256 verify-on-load (lazy+cached). Full phased plan in `docs/provenance.md`
-  / `docs/roadmap.md` §2.
+- [~] **[P2] (M) Provenance Phase 1a — manifest v2 `generatedBy`.** nvbundle v2,
+  per-resource SHA-256 and import verify are done. Left: the manifest writes raw
+  `derivation`, not BIDS `generatedBy`; add the PROV-JSON block. See
+  `docs/provenance.md`.
 - [ ] **[P2] (S) Consolidate volume registration** (`register_derived_volume` vs
-  `register_overlay_volume`, ~70 dup lines → shared `register_volume_entry`); and
-  **one `LayerSettings`→volume converter** shared by `buildBundleViewState` +
-  `renderLayers` (a new field is silently dropped from bundles today).
-- [ ] **[P2] (S) Config block + mobile-tunable memory budgets.** Group the
-  scattered cache/preview/thread/zip/opacity constants with rationale, and make
-  the memory caches (`volumetric_server.rs:52,102`) env-overridable (AGENTS
-  mobile-memory constraint has no path today).
-- [ ] **[P2] (M) Perf: diff-apply layer settings.** The in-place effect calls
-  `setVolume` for every layer + full `drawScene` on any `layerSettings` change, so
-  an opacity drag repaints the whole 3D scene. Diff and touch only changed layers.
-- [ ] **[P3] (M) Touch/Pencil on iPad.** Give the OSD grid a pinch/two-finger-pan
-  path (`DatasetDesktop.tsx:136` is wheel-only → violates the touch rule on iPad
-  landscape); wire Apple Pencil (`pointerType==='pen'` + pressure) to the deferred
-  measurement tools + precise crosshair / W-L drag.
+  `register_overlay_volume`, still duplicated → shared `register_volume_entry`).
+  (The `buildBundleViewState` converter half is obsolete: bundles now build from
+  the NiiVue document.)
+- [~] **[P2] (S) Config block + mobile-tunable memory budgets.** Env overrides and
+  iOS defaults are done (`NEUROVUE_*_BYTES`, `NEUROVUE_MAX_SOURCE_VOXELS`). Left:
+  group the scattered constants into one block with rationale.
+- [ ] **[P2] (M) Perf: diff-apply layer settings.** The layer effect
+  (`NiivueStage.tsx` ~1321) calls `setVolume` for every layer + full `drawScene`
+  whenever `layers` changes, so an opacity drag repaints the whole scene. Diff
+  against the prior applied options and touch only changed layers.
+- [~] **[P3] (M) Touch/Pencil on iPad.** Pencil drawing (pressure, palm
+  rejection) is done. Left: pinch/two-finger-pan on the OSD grid
+  (`DatasetDesktop.tsx` is wheel-only), and Pencil for measure / crosshair / W-L.
 
 ## Mobile (iPhone / iPad)
 
@@ -94,9 +89,8 @@ at `.app/assets/resources/mni152.nii.gz` and `BaseDirectory::Resource` resolves 
 correctly. A user-facing **document picker** for opening *arbitrary* datasets is
 still the separate dataset-acquisition item below.
 
-- [ ] **[P3] (M) Device build + signing.** Validate on a physical iPhone (needs a
-  development team for code signing); the socket-lifecycle check for the transport
-  item wants a real device.
+- [x] **[P3] (M) Device build + signing.** Done: real iPad/iPhone builds,
+  TestFlight and App Store submission (iOS 0.2.13 build 5).
 
 - [~] **[P1] (~~L~~ → M) Data transport for mobile — LARGELY A NON-ISSUE on iOS.**
   The theoretical blocker didn't materialize: the local axum HTTP server on
@@ -199,14 +193,6 @@ still the separate dataset-acquisition item below.
   the user. Parallelize across cores, warm mid levels, add a warming indicator.
 - [x] **[P3] (S) Manifest refresh via ETag / version endpoint** instead of polling
   the full manifest and diffing a stringified signature (`App.tsx`).
-- [ ] **[P3] (S) Scope setVolume re-application to the changed layer.** The
-  display-option effect (`NiivueStage.tsx` ~L426, deps `[layers, loadedVersion,
-  onResolvedWindows]`) re-runs `setVolume` for *every* layer and forces a full
-  `drawScene()` whenever the `layers` array identity changes — so dragging one
-  overlay's opacity slider repaints the whole scene and re-applies all layers per
-  frame. Diff against the prior applied options and only `setVolume` the layer(s)
-  that actually changed. (Found in the 2026-07-01 review; PLAUSIBLE/efficiency,
-  no correctness impact.)
 
 ## Backend correctness / hardening
 
@@ -224,15 +210,9 @@ still the separate dataset-acquisition item below.
 - [x] **[P3] (S) Remaining lock-poison sites.** `patch` and `pyramid_locks` still
   use `.lock().ok()` (they degrade gracefully). Convert to `lock_recover` for
   consistency if desired.
-- [ ] **[P2] (S) Bound the NIfTI file read to the declared voxel extent.**
-  `read_nifti_file` (`volumetric_server.rs:1959-1978`) validates voxel count
-  against `max_source_voxels()` then `read_to_end()`s the whole file — a header
-  declaring shape at the limit but with gigabytes appended (or a gzip bomb)
-  allocates/decompresses all of it, bypassing the voxel-count cap → OOM/DoS.
-  Cap the read at `vox_offset + prod(shape) * bytes_per_voxel` (and bound the
-  gzip inflate) instead of reading to EOF. (Found in the 2026-07-06 review; the
-  rest of the backend audit came back clean — checked_mul everywhere, guarded
-  indexing, cache budgets, no path traversal.)
+- [~] **[P2] (S) Bound the NIfTI file read to the declared voxel extent.** Gzip
+  inflate is capped. Left: uncompressed `.nii` still `fs::read`s the whole file;
+  cap it at `vox_offset + prod(shape) * bytes_per_voxel`.
 
 ## Frontend refactor
 
@@ -269,31 +249,10 @@ still the separate dataset-acquisition item below.
   parked in the Operations tab; make it a per-layer setting when overlays exist.
 - [x] **[P3] (S) niimath mask path picker.** Replace the free-text mask path input
   with the file dialog + existence validation (`NiimathOperationsPanel`).
-- [ ] **[P3] (S) Tune layout constants** if needed (section-label headroom,
-  preview tiers) on real datasets.
-- [ ] **[P2] (S–M) Explode control (3D render).** Surface niivue's chunk-explode
-  in the 3D render controls — spreads the volume's streamed/chunk blocks apart so
-  you can see between them. Works on **single-chunk-loaded** volumes too (not just
-  streamed ones). **Blocked on the niivue PR (#64, `poc-client-only-range-requests`)
-  landing on niivue `main`** so the API is stable — see [[niivue-dep-wiring]] (the
-  code is already in our symlinked dist, but keep to a merged main).
-  Recipe (from niivue `examples/range.js` `syncExplode()` — a live per-frame
-  update, no re-stream):
-  ```js
-  vol.chunkPlan = chunkPlan                                  // volume needs a plan
-  vol.chunkExplode = { enabled: true, scale: [1.5, 1.5, 1.5] } // VolumeChunkExplode
-  nv.drawScene()
-  ```
-  - **First: verify** `nv.volumes[0].chunkPlan` exists on a plain neurovue-loaded
-    volume. If the render path auto-assigns a (single-chunk) plan, no extra work;
-    if not, build one on load via `chunkVolume(dims, deviceLimit)` /
-    `chunkVolumeGrid(dims, gridDims, deviceLimit)` and assign `vol.chunkPlan`.
-  - **UI:** an "Explode" checkbox + spacing slider (→ `chunkExplode.scale`) in the
-    3D render section (with the clip-plane controls); set `chunkExplode` on the
-    rendered volume(s) + `drawScene()`. `chunkExplode` is **per-entry**, so it can
-    explode the base without exploding an overlay.
-  - Plumb through NiivueStage like the existing declarative render props (not a
-    fiber-walk); it's 3D-render-only, so hide it in 2D modes.
+- [~] **[P3] (S) Tune layout constants.** Section-label headroom and tiles
+  are tuned (614101b). Left: preview tiers on real datasets.
+- [x] **[P2] (S–M) Explode control (3D render).** Done (b14bb78): Explode slider
+  in the 3D render controls, saved in bundles; block picking followed (624faa1).
 
 ## Scientific / clinical viewer review
 
@@ -515,11 +474,9 @@ RAS+value widget.)
   Verified live: readout/copy/go-to all work; go-to round-trips an interior
   coordinate exactly and snaps an out-of-range one to the nearest voxel. (The
   transient status-bar readout stays; `show3Dcrosshair` left off.)
-- [ ] **[P2] (M) Surface affine / qform / sform.** Metadata panels show shape/
-  spacing (`App.tsx:1059-1080`, `VolumeFilterPanel.tsx:204-232`) but never the
-  affine, qform/sform codes, or orientation string. Add them, plus `mm` units on
-  spacing. Document NaN/Inf and overlay-zero handling (0 ≠ "no data" in stat
-  maps).
+- [~] **[P2] (M) Surface affine / qform / sform.** `mm` on spacing is done. Left:
+  show the affine, qform/sform codes and orientation string; document NaN/Inf and
+  overlay-zero handling (0 ≠ "no data" in stat maps).
 - [x] **[P2] (S) Tie atlas region readout to a named atlas.** Done:
   `locationRegion(location, atlasName)` now binds to the atlas layer — it matches
   the location value whose `name` (minus the ` L<level>` LOD suffix,
@@ -609,8 +566,8 @@ on git-annex (which can't run on iOS). Full design + manifest sketch:
   still native (needs per-pane hit-testing to know which plane the cursor is
   over), and paging steps in voxel space so the anatomical direction varies with
   volume orientation — page in mm for a consistent up=superior feel.
-- [ ] **[P3] (M) Measurement tools.** No length/angle/ROI or Hounsfield readout.
-  Add basic distance + voxel-value-under-crosshair.
+- [x] **[P3] (M) Measurement tools.** Done: distance measure tool, shape area
+  labels and voxel value (`Val`) in the status readout.
 - [x] **[P3] (S) Keep base volume grayscale-only.** Done: the anatomical base's
   colormap dropdown is restricted to grayscale-family maps (`BASE_COLORMAP_OPTIONS`
   = Gray, Bone); overlays/stat maps keep the full set. Also clamps the *render*
@@ -619,17 +576,14 @@ on git-annex (which can't run on iOS). Full design + manifest sketch:
   opacity-leak fix). Base-as-atlas keeps its label colormap. Verified live: base
   dropdown = Gray/Bone, overlay = all 5, Bone applies to the base render, and a
   viridis overlay promoted to base renders gray (dropdown shows gray, not blank).
-- [ ] **[P3] (S) Dark-reading dropdown hygiene.** OS-native `<select>`/`<option>`
-  popups flash bright white in a dark reading room; style them dark or use a
-  custom menu.
+- [x] **[P3] (S) Dark-reading dropdown hygiene.** Done (fbf437b):
+  `color-scheme: dark` on `:root` darkens native `<select>` popups.
 
 ### Discoverability (both reviewers)
 
-- [ ] **[P2] (S) Keyboard help overlay + standard nav.** Crosshair nudges are
-  vim-style `H/L/J/K` + `Ctrl+U/D` (`NiivueStage.tsx:502-516`) and view snaps use
-  Blender numpad `1/3/7` (`:119-174`) — invisible and colliding with FSLeyes/
-  FreeView muscle memory. Add a `?` cheatsheet and standard arrow/PageUp-Down
-  navigation.
+- [~] **[P2] (S) Keyboard help overlay + standard nav.** The `?` cheatsheet is
+  done (`ControlsHelp.tsx`). Left: arrow-key crosshair nudges and PageUp/Down
+  slice paging on the stage (still vim-style `H/L/J/K`).
 
 ## Review pass 2026-07-06 (bullet-proof / intuitive / easy to use)
 
@@ -668,28 +622,20 @@ under "Backend correctness / hardening". These are the frontend/UX findings.
 
 ### First-run & feedback — the blank-canvas / "did it work?" gaps
 
-- [ ] **[P1] (S) First-run empty state needs a real call to action.** With no
-  dataset, the canvas is blank with only a small "Waiting for a dataset
-  selection" line (`NiivueStage.tsx:314`, `.nv-render-status`), and that text
-  overlaps the stage-title at the same `top:14px/left:14px`
-  (`styles.css:1448-1461` vs `875-891`). Add a prominent centered "Open dataset"
-  affordance (+ sample-data hint) and fix the overlap.
-- [ ] **[P2] (S) Explain *why* controls are disabled.** The niimath Run button
-  (`NiimathOperationsPanel.tsx:207`, and it's very faint at `opacity:0.42`) and
-  the Axial/Coronal/Sagittal view-mode buttons (`NiivueStage.tsx:636,639`) go
-  disabled with no `title` telling the user what's missing. Add explain-disabled
-  tooltips; bump the disabled contrast.
+- [x] **[P1] (S) First-run empty state needs a real call to action.** Done:
+  `WelcomeScreen` (open folder/file/mesh/bundle/sample data); status overlay moved
+  below the title.
+- [~] **[P2] (S) Explain *why* controls are disabled.** The niimath Run button
+  still goes disabled with no `title`, and `.nv-primary-action:disabled` is faint
+  (`opacity: 0.42`). (View-mode buttons are now canvas controls.)
 - [ ] **[P2] (S) Remove-layer has no confirm or undo.** The overlay/atlas row X
   (`App.tsx:1157`) deletes the layer + its settings immediately. Add an
   undo (toast) or a lightweight confirm — accidental removal means re-adding and
   re-tuning the layer.
-- [ ] **[P2] (S) niimath operand units + run feedback.** Threshold / upper-
-  threshold operands give no unit or range hint (`NiimathOperationsPanel.tsx:160-167`,
-  unlike Smooth's live FWHM readout); "Run"→"Running" has no spinner
-  (`:212`); and the output path/status truncate with no way to expand or copy
-  (`:220`, `styles.css:2126-2133`). Also tell the user *where* to select a
-  volume — the panel says "Select a local NIfTI volume" but selection lives in
-  the Inspect tab (`:216-217`).
+- [~] **[P2] (S) niimath operand units + run feedback.** Units and a copyable
+  command are done. Left: range hint, a spinner on "Running", copy/expand for the
+  truncated output path, and point "Select a local NIfTI volume" at the Inspect
+  tab.
 - [ ] **[P3] (S) "No matching volumes" needs an inline Clear-filters button.**
   The filtered empty state (`DatasetDesktop.tsx:242`, `VolumeFilterPanel.tsx:149`)
   strands the user with no adjacent way to reset the filters.
@@ -720,23 +666,18 @@ because bundle filenames are pre-uniquified).
   `NiivueStage.tsx` now gates on `Number.isFinite(currentVox)` (was
   `typeof === 'number'`, true for `NaN`), so a non-finite `location.vox[axis]`
   falls back to the middle slice instead of `value={NaN}`.
-- [ ] **[P3] (S) Atomic staged-bundle write + concurrent-share safety.**
-  `share_view_via_airdrop` (`lib.rs`) writes the zip then a `.sig` in place; two
-  concurrent shares of the same dataset would both `File::create` the same path
-  and interleave. The `isSharingBundle` UI guard makes this hard to hit today,
-  but export to a temp path + atomic rename (and write the `.sig` only after the
-  rename) would make the cache-completeness guarantee robust regardless of the
-  caller. Low likelihood, cheap hardening.
+- [~] **[P3] (S) Atomic staged-bundle write + concurrent-share safety.** Atomic
+  `.partial` + rename and `.sig` after rename are done (c8b4311). Left: the temp
+  name is fixed (`<name>.nvb.partial`), so two concurrent shares still collide;
+  use a unique temp name or a lock.
 - [ ] **[P3] (S) Harden `percent_decode` for malformed/double-encoded URLs.**
-  `percent_decode` (`lib.rs`) leaves malformed `%ZZ` as-is and single-decodes, so
-  a double-encoded path (`%252F`) survives as an encoded separator. iOS returns
-  Inbox-sandboxed paths so impact is low, but reject/normalize suspicious
-  sequences for defense in depth. (Extraction is already traversal-guarded.)
+  `percent_decode` (`dataset.rs`) leaves malformed `%ZZ` as-is and single-decodes,
+  so `%252F` survives as an encoded separator; reject/normalize. Also an
+  off-by-one: `i + 2 < len` skips a `%XX` at the very end (should be `<=`).
 
 ## Housekeeping
 
-- [ ] Prune merged remote feature branches on origin
-  (`git push origin --delete <branch> …`).
+- [x] Prune merged remote feature branches on origin. Done: only `main` remains.
 
 ## Bugs found 2026-11-16
 
