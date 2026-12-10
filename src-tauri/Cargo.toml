@@ -15,10 +15,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # every enabled bin) leaves it out of the app.
 [features]
 # The Mac App Store build turns these off (--no-default-features): its sandbox
-# review rejects a shell and running external pipeline tools.
-default = ["terminal", "pipelines"]
+# review rejects a shell and running external pipeline tools, and the Bun
+# agent sidecar imports system ICU, a non-public API (2.5.1).
+default = ["terminal", "pipelines", "agents"]
 terminal = ["dep:portable-pty"]
 pipelines = []
+agents = []
 cli = []
 
 [[bin]]

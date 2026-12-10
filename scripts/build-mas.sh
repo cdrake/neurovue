@@ -18,7 +18,11 @@ work=$(mktemp -d)
 # Quick Look extensions sign with the identity in beforeBuildCommand; the app
 # itself is signed below, not by Tauri.
 cd "$root"
-bunx tauri build --target "$target" --bundles app --no-sign -- --no-default-features
+# No agent sidecar: Bun links the system ICU, which App Review rejects (2.5.1).
+bunx tauri build --target "$target" --bundles app --no-sign --config '{
+  "build": {"beforeBuildCommand": "bun run ensure-niimath && bun run build-quicklook && bun run build"},
+  "bundle": {"externalBin": ["binaries/niimath"]}
+}' -- --no-default-features
 
 app="$root/src-tauri/target/$target/release/bundle/macos/NeuroVue.app"
 # Embeds the PROFILE_DIR profile for the bundle's id and prints the
@@ -47,7 +51,7 @@ entitlements() { # bundle base-entitlements
   return 1
 }
 
-for helper in niimath neurovue-mcp; do
+for helper in niimath; do
   codesign --force --sign "$identity" --entitlements "$ent/Helper.entitlements" \
     "$app/Contents/MacOS/$helper"
 done
