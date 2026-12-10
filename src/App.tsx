@@ -1102,11 +1102,17 @@ export function App(): JSX.Element {
   /** Shows an overlay the host just registered: as the atlas when it has a label sidecar. */
   async function placeOverlay(result: OverlayAddResult): Promise<void> {
     const nextManifest = await refreshDesktopManifestData()
-    const overlayItem =
-      nextManifest?.items.find((item) => item.id === result.id) ?? null
-    const isAtlas = overlayItem
-      ? await volumeHasAtlasLabelSidecar(overlayItem)
-      : false
+    const overlayItem = nextManifest?.items.find(
+      (item) => item.id === result.id,
+    )
+    // Without its manifest entry the overlay would land with no settings or
+    // atlas check, so say so instead of showing it half-configured.
+    if (!overlayItem) {
+      throw new Error(
+        `${result.label} was registered, but the volume list didn't refresh. Try loading it again.`,
+      )
+    }
+    const isAtlas = await volumeHasAtlasLabelSidecar(overlayItem)
     if (isAtlas) {
       setAtlasId(result.id)
       setLayerHidden(result.id, false)
@@ -2854,6 +2860,7 @@ export function App(): JSX.Element {
                     zoom={desktopZoom}
                     onZoom={setDesktopZoom}
                     onSelect={(item) => showVolume(item.id)}
+                    onClearFilters={clearFilters}
                   />
                 </div>
                 {pipelinesMounted ? (
@@ -3655,6 +3662,13 @@ function LayerPanel({
     undefined,
   )
   const [collapsedRuns, setCollapsedRuns] = useState<Set<string>>(new Set())
+  // The last layer removed, for one-tap undo. Removal keeps its settings, so
+  // restoring brings back its colormap, window and opacity as they were.
+  const [removed, setRemoved] = useState<{
+    id: string
+    role: 'atlas' | 'overlay'
+    label: string
+  } | null>(null)
   const atlasCandidates = useMemo(
     () => items.slice().sort(compareAtlasCandidates),
     [items],
@@ -3745,11 +3759,12 @@ function LayerPanel({
           setExpandedId(expanded === item.id ? null : item.id)
         }
         onHiddenChange={(hidden) => onLayerHiddenChange(item.id, hidden)}
-        onRemove={
-          role === 'atlas'
-            ? () => onAtlasChange('')
-            : () => onOverlayToggle(item.id)
-        }
+        onRemove={() => {
+          if (role === 'base') return
+          setRemoved({ id: item.id, role, label: item.label })
+          if (role === 'atlas') onAtlasChange('')
+          else onOverlayToggle(item.id)
+        }}
       >
         {role === 'atlas' ? (
           <Slider
@@ -3914,6 +3929,23 @@ function LayerPanel({
             )
           })}
         </div>
+      ) : null}
+
+      {removed && !rows.some(({ item }) => item.id === removed.id) ? (
+        <p className="nv-layer-removed" role="status">
+          <span>{removed.label} removed.</span>
+          <button
+            className="nv-filter-clear"
+            onClick={() => {
+              if (removed.role === 'atlas') onAtlasChange(removed.id)
+              else onOverlayToggle(removed.id)
+              setRemoved(null)
+            }}
+            type="button"
+          >
+            Undo
+          </button>
+        </p>
       ) : null}
 
       <label className="nv-select nv-layer-select">
@@ -4441,8 +4473,24 @@ function CrosshairPanel({
       : null
   })()
 
+  // NiiVue clamps an out-of-volume go-to onto the volume's edge (frac 0 or 1)
+  // without saying so; flag it while the crosshair still sits where it landed.
+  const [requested, setRequested] = useState<number[] | null>(null)
+  const frac = location?.frac
+  const snappedToEdge =
+    requested !== null &&
+    validMm !== null &&
+    frac !== undefined &&
+    [0, 1, 2].some(
+      (axis) =>
+        (frac[axis] === 0 || frac[axis] === 1) &&
+        Math.abs(validMm[axis] - requested[axis]) > 1e-3,
+    )
+
   function handleGo(): void {
-    if (parsed) onGoTo(parsed[0], parsed[1], parsed[2])
+    if (!parsed) return
+    setRequested(parsed)
+    onGoTo(parsed[0], parsed[1], parsed[2])
   }
 
   return (
@@ -4474,9 +4522,10 @@ function CrosshairPanel({
               aria-label={`${axisLabel} millimetres`}
               className="nv-text-input"
               inputMode="decimal"
-              onChange={(event) =>
-                [setX, setY, setZ][index](event.target.value)
-              }
+              onChange={(event) => {
+                setRequested(null)
+                ;[setX, setY, setZ][index](event.target.value)
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') handleGo()
               }}
@@ -4495,6 +4544,11 @@ function CrosshairPanel({
           Go
         </button>
       </div>
+      {snappedToEdge ? (
+        <p className="nv-field-error" role="status">
+          That point is outside the volume; the crosshair stopped at its edge.
+        </p>
+      ) : null}
     </section>
   )
 }

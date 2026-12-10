@@ -88,6 +88,14 @@ export function NiimathOperationsPanel({
   const canRun = Boolean(
     item && sourcePath && hasOperand && hasMask && !isRunning,
   )
+  // Said beside the disabled Run button: a title alone never shows on touch.
+  const blockedReason = !sourcePath
+    ? 'Select a local NIfTI volume.'
+    : !hasOperand
+      ? `Enter a number for ${selectedOperation.label.toLowerCase()}.`
+      : !hasMask
+        ? 'Choose a mask volume.'
+        : null
 
   async function chooseMask(): Promise<void> {
     if (isRunning || isPickingMask) return
@@ -219,8 +227,10 @@ export function NiimathOperationsPanel({
 
       <button
         className="nv-primary-action"
+        aria-describedby="nv-niimath-status"
         disabled={!canRun}
         onClick={() => void runTask()}
+        title={isRunning ? undefined : (blockedReason ?? undefined)}
         type="button"
       >
         <Play size={14} />
@@ -229,7 +239,9 @@ export function NiimathOperationsPanel({
 
       <div className="nv-task-status">
         <strong>{sourcePath ? item?.label : 'No source volume'}</strong>
-        <span>{sourcePath ? taskStatus : 'Select a local NIfTI volume.'}</span>
+        <span id="nv-niimath-status">
+          {isRunning ? taskStatus : (blockedReason ?? taskStatus)}
+        </span>
         {result ? (
           <>
             <code title={result.outputPath}>{result.outputPath}</code>

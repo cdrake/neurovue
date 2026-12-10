@@ -70,6 +70,7 @@ export function DatasetDesktop({
   zoom,
   onZoom,
   onSelect,
+  onClearFilters,
 }: {
   manifest: DesktopManifest | null
   /** Plain dataset name for the pane title (BIDS name or folder name). */
@@ -79,6 +80,7 @@ export function DatasetDesktop({
   zoom: number
   onZoom: (zoom: number) => void
   onSelect: (item: DesktopItem) => void
+  onClearFilters: () => void
 }): JSX.Element {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const minimapRef = useRef<HTMLButtonElement | null>(null)
@@ -364,7 +366,18 @@ export function DatasetDesktop({
             </div>
           ))}
           {layoutItems.length === 0 ? (
-            <div className="nv-empty-state">No matching volumes.</div>
+            <div className="nv-empty-state">
+              <p>
+                No matching volumes.{' '}
+                <button
+                  className="nv-filter-clear"
+                  onClick={onClearFilters}
+                  type="button"
+                >
+                  Clear filters
+                </button>
+              </p>
+            </div>
           ) : null}
         </div>
       </div>

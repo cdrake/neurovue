@@ -30,10 +30,8 @@ sequencing in `docs/roadmap.md`; provenance detail in `docs/provenance.md`. The
   per-resource SHA-256 and import verify are done. Left: the manifest writes raw
   `derivation`, not BIDS `generatedBy`; add the PROV-JSON block. See
   `docs/provenance.md`.
-- [ ] **[P2] (S) Consolidate volume registration** (`register_derived_volume` vs
-  `register_overlay_volume`, still duplicated → shared `register_volume_entry`).
-  (The `buildBundleViewState` converter half is obsolete: bundles now build from
-  the NiiVue document.)
+- [x] **[P2] (S) Consolidate volume registration.** Done: `derived_volume_entry`
+  builds the entry for both a new niimath output and a restored working derivative.
 - [~] **[P2] (S) Config block + mobile-tunable memory budgets.** Env overrides and
   iOS defaults are done (`NEUROVUE_*_BYTES`, `NEUROVUE_MAX_SOURCE_VOXELS`). Left:
   group the scattered constants into one block with rationale.
@@ -602,34 +600,26 @@ under "Backend correctness / hardening". These are the frontend/UX findings.
   rejected fetch is evicted, so the next render retries.
 - [x] **[P2] (S) Distinguish "metadata failed" from "not loaded yet."** Done:
   `useVolumeMetadata` reports `metadataFailed`; the panel shows the error with Retry.
-- [ ] **[P3] (S) Go-to crosshair: show when a coordinate is out of bounds.**
-  The go-to fields validate finite but not bounds (`App.tsx:1602-1607`); NiiVue
-  snaps out-of-range input to the nearest voxel with no feedback, so the user
-  thinks they jumped somewhere they didn't. Clamp explicitly and flag the snap.
-- [ ] **[P3] (S) Overlay-load ordering race.** `loadOverlayVolume`
-  (`App.tsx:470-490`) can register an overlay before `serverUrl`/manifest are
-  ready, so it silently lands without its correct layer settings. Gate the add
-  on a refreshed manifest (or reconcile settings on the next refresh).
+- [x] **[P3] (S) Go-to crosshair: show when a coordinate is out of bounds.** Done:
+  a go-to NiiVue clamps onto the volume edge shows an inline note.
+- [x] **[P3] (S) Overlay-load ordering race.** Done: an overlay whose manifest
+  entry isn't there after the refresh is an error, not a half-configured layer.
 
 ### First-run & feedback — the blank-canvas / "did it work?" gaps
 
 - [x] **[P1] (S) First-run empty state needs a real call to action.** Done:
   `WelcomeScreen` (open folder/file/mesh/bundle/sample data); status overlay moved
   below the title.
-- [~] **[P2] (S) Explain *why* controls are disabled.** The niimath Run button
-  still goes disabled with no `title`, and `.nv-primary-action:disabled` is faint
-  (`opacity: 0.42`). (View-mode buttons are now canvas controls.)
-- [ ] **[P2] (S) Remove-layer has no confirm or undo.** The overlay/atlas row X
-  (`App.tsx:1157`) deletes the layer + its settings immediately. Add an
-  undo (toast) or a lightweight confirm — accidental removal means re-adding and
-  re-tuning the layer.
+- [x] **[P2] (S) Explain *why* controls are disabled.** Done: the niimath status
+  line (and the Run title) says what's missing: a source, an operand or a mask.
+- [x] **[P2] (S) Remove-layer has no confirm or undo.** Done: the layer panel
+  offers Undo for the last removed overlay/atlas; its settings were kept.
 - [~] **[P2] (S) niimath operand units + run feedback.** Units and a copyable
   command are done. Left: range hint, a spinner on "Running", copy/expand for the
   truncated output path, and point "Select a local NIfTI volume" at the Inspect
   tab.
-- [ ] **[P3] (S) "No matching volumes" needs an inline Clear-filters button.**
-  The filtered empty state (`DatasetDesktop.tsx:242`, `VolumeFilterPanel.tsx:149`)
-  strands the user with no adjacent way to reset the filters.
+- [x] **[P3] (S) "No matching volumes" needs an inline Clear-filters button.** Done
+  in both the grid and the sidebar list.
 - [ ] **[P3] (S) Consistent async feedback.** Overlay load (`App.tsx:1231`) and
   the copy-coordinate confirm (`App.tsx:1595,1626`, a 1.5s custom icon) use
   ad-hoc, easy-to-miss cues. Standardize on a small toast/spinner pattern so
@@ -657,10 +647,8 @@ because bundle filenames are pre-uniquified).
   `NiivueStage.tsx` now gates on `Number.isFinite(currentVox)` (was
   `typeof === 'number'`, true for `NaN`), so a non-finite `location.vox[axis]`
   falls back to the middle slice instead of `value={NaN}`.
-- [~] **[P3] (S) Atomic staged-bundle write + concurrent-share safety.** Atomic
-  `.partial` + rename and `.sig` after rename are done (c8b4311). Left: the temp
-  name is fixed (`<name>.nvb.partial`), so two concurrent shares still collide;
-  use a unique temp name or a lock.
+- [x] **[P3] (S) Atomic staged-bundle write + concurrent-share safety.** Done: each
+  export writes its own `<name>.nvb.<n>.partial`.
 - [ ] **[P3] (S) Harden `percent_decode` for malformed/double-encoded URLs.**
   `percent_decode` (`dataset.rs`) leaves malformed `%ZZ` as-is and single-decodes,
   so `%252F` survives as an encoded separator; reject/normalize. Low impact: iOS
