@@ -3335,6 +3335,8 @@ function atlasColorMapForItem(item: DesktopItem): Promise<ColorMap | null> {
 
   const pending = fetchVolumeMetadata(item).then(extractAtlasColorMap)
   atlasColorMapCache.set(cacheKey, pending)
+  // Cache successes only: a transient failure must not disable labels until reload.
+  pending.catch(() => atlasColorMapCache.delete(cacheKey))
   return pending
 }
 

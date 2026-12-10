@@ -8,6 +8,8 @@ import {
 export interface VolumeMetadataState {
   metadata: VolumeMetadata | null
   metadataStatus: string
+  metadataFailed: boolean
+  retryMetadata: () => void
 }
 
 /** Fetches the selected volume's metadata (and JSON sidecars) on selection. */
@@ -16,6 +18,8 @@ export function useVolumeMetadata(
 ): VolumeMetadataState {
   const [metadata, setMetadata] = useState<VolumeMetadata | null>(null)
   const [metadataStatus, setMetadataStatus] = useState('No metadata loaded.')
+  const [metadataFailed, setMetadataFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refetch only when the selection's identity or metadata URL changes, not on every new item object.
   useEffect(() => {
@@ -23,6 +27,7 @@ export function useVolumeMetadata(
 
     async function loadMetadata(item: DesktopItem): Promise<void> {
       setMetadata(null)
+      setMetadataFailed(false)
       setMetadataStatus('Loading metadata.')
       try {
         const nextMetadata = await fetchVolumeMetadata(item)
@@ -37,14 +42,16 @@ export function useVolumeMetadata(
       } catch (error) {
         if (cancelled) return
         setMetadata(null)
+        setMetadataFailed(true)
         setMetadataStatus(
-          error instanceof Error ? error.message : String(error),
+          `Metadata failed to load: ${error instanceof Error ? error.message : String(error)}`,
         )
       }
     }
 
     if (!selected) {
       setMetadata(null)
+      setMetadataFailed(false)
       setMetadataStatus('No volume selected.')
       return () => {
         cancelled = true
@@ -55,7 +62,12 @@ export function useVolumeMetadata(
     return () => {
       cancelled = true
     }
-  }, [selected?.id, selected?.metadata])
+  }, [selected?.id, selected?.metadata, attempt])
 
-  return { metadata, metadataStatus }
+  return {
+    metadata,
+    metadataStatus,
+    metadataFailed,
+    retryMetadata: () => setAttempt((count) => count + 1),
+  }
 }
