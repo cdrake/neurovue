@@ -809,43 +809,61 @@ pub fn register_derived_volume(
         )
     })?;
     let mut volumes = lock_recover(&handle.volumes);
-    let source_id = volumes
-        .iter()
-        .find(|volume| {
-            volume
-                .source_path
-                .as_deref()
-                .is_some_and(|path| same_canonical_path(path, &source_path))
-        })
-        .map(|volume| volume.id.clone());
-    let unique_id = unique_volume_id(&volumes, &format!("derived__{output_id}"));
-    let source_label = source_id
-        .as_deref()
-        .and_then(|id| volumes.iter().find(|volume| volume.id == id))
-        .map(|volume| volume.label.clone())
-        .unwrap_or_else(|| "Derived volume".to_string());
-    let cache_signature = source_cache_signature(&unique_id, &output_path, &header);
+    let entry = derived_volume_entry(
+        &volumes,
+        &output_id,
+        &output_path,
+        output_parent,
+        &source_path,
+        operation.to_string(),
+        &header,
+        "Derived volume",
+    );
+    let unique_id = entry.id.clone();
+    volumes.push(entry);
+    Ok(unique_id)
+}
 
-    volumes.push(VolumeEntry {
-        id: unique_id.clone(),
+/// A derived volume's entry, labelled after (and linked to) its source when that
+/// source is registered.
+#[allow(clippy::too_many_arguments)]
+fn derived_volume_entry(
+    volumes: &[VolumeEntry],
+    output_id: &str,
+    output_path: &FsPath,
+    output_parent: &FsPath,
+    source_path: &FsPath,
+    operation: String,
+    header: &NiftiHeader,
+    fallback_label: &str,
+) -> VolumeEntry {
+    let source = volumes.iter().find(|volume| {
+        volume
+            .source_path
+            .as_deref()
+            .is_some_and(|path| same_canonical_path(path, source_path))
+    });
+    let source_label = source.map_or(fallback_label, |volume| &volume.label);
+    let unique_id = unique_volume_id(volumes, &format!("derived__{output_id}"));
+    let cache_signature = source_cache_signature(&unique_id, output_path, header);
+    VolumeEntry {
         label: format!("{source_label} / {operation}"),
+        id: unique_id,
         role: VolumeRole::Derived,
         format: "nifti".to_string(),
         shape: header.shape,
         spacing: header.spacing,
-        dtype: header.dtype,
-        source_path: Some(output_path.clone()),
+        dtype: header.dtype.clone(),
+        source_path: Some(output_path.to_path_buf()),
         cache_signature,
-        sidecar_paths: find_json_sidecars(&output_path, output_parent),
-        derived_from: source_id,
+        sidecar_paths: find_json_sidecars(output_path, output_parent),
+        derived_from: source.map(|volume| volume.id.clone()),
         derivation: Some(VolumeDerivation {
-            operation: operation.to_string(),
+            operation,
             source_path: source_path.display().to_string(),
             output_path: output_path.display().to_string(),
         }),
-    });
-
-    Ok(unique_id)
+    }
 }
 
 pub fn register_overlay_volume(
@@ -1190,9 +1208,12 @@ pub fn export_bundle(
     }
     // Write beside `dest` and swap in only on success: the sources may live inside
     // an existing (legacy directory) bundle at `dest`, and a failed export must not
-    // destroy the previous one.
+    // destroy the previous one. Per call, so two concurrent shares to the same
+    // `dest` don't write into one temp file.
+    static NEXT_EXPORT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = NEXT_EXPORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let partial = dest.with_file_name(format!(
-        "{}.partial",
+        "{}.{call}.partial",
         dest.file_name()
             .map(|name| name.to_string_lossy())
             .unwrap_or_default()
@@ -3472,41 +3493,16 @@ fn working_derivative_entry(
         .and_then(Value::as_str)
         .unwrap_or("operation")
         .to_string();
-    let source_id = volumes
-        .iter()
-        .find(|volume| {
-            volume
-                .source_path
-                .as_deref()
-                .is_some_and(|path| same_canonical_path(path, &source_path))
-        })
-        .map(|volume| volume.id.clone());
-    let source_label = source_id
-        .as_deref()
-        .and_then(|id| volumes.iter().find(|volume| volume.id == id))
-        .map(|volume| volume.label.clone())
-        .unwrap_or_else(|| "Restored derivative".to_string());
-    let unique_id = unique_volume_id(volumes, &format!("derived__{output_id}"));
-    let cache_signature = source_cache_signature(&unique_id, &output_path, &header);
-
-    Some(VolumeEntry {
-        id: unique_id,
-        label: format!("{source_label} / {operation}"),
-        role: VolumeRole::Derived,
-        format: "nifti".to_string(),
-        shape: header.shape,
-        spacing: header.spacing,
-        dtype: header.dtype,
-        source_path: Some(output_path.clone()),
-        cache_signature,
-        sidecar_paths: find_json_sidecars(&output_path, output_parent),
-        derived_from: source_id,
-        derivation: Some(VolumeDerivation {
-            operation,
-            source_path: source_path.display().to_string(),
-            output_path: output_path.display().to_string(),
-        }),
-    })
+    Some(derived_volume_entry(
+        volumes,
+        &output_id,
+        &output_path,
+        output_parent,
+        &source_path,
+        operation,
+        &header,
+        "Restored derivative",
+    ))
 }
 
 fn source_belongs_to_dataset(source_path: &FsPath, dataset_root: Option<&FsPath>) -> bool {

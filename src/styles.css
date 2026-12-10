@@ -2986,6 +2986,21 @@ button {
   border-color: var(--danger);
 }
 
+.nv-layer-removed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.nv-layer-removed span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .nv-field-error {
   margin: 4px 0 0;
   color: var(--danger);

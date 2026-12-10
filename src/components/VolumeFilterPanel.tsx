@@ -154,7 +154,16 @@ export function VolumeFilterPanel({
             </button>
           ))}
           {filteredItems.length === 0 ? (
-            <div className="nv-filter-empty">No matching volumes.</div>
+            <div className="nv-filter-empty">
+              No matching volumes.{' '}
+              <button
+                className="nv-filter-clear"
+                onClick={onClearFilters}
+                type="button"
+              >
+                Clear filters
+              </button>
+            </div>
           ) : null}
         </div>
       </section>
