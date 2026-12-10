@@ -86,10 +86,11 @@ attaching a client.
     `agent_resolve_path`. The path must be absolute and, after symlinks are
     resolved, must fall inside an allowed root: `roots` in `mcp.json`, set
     with View ▸ Agent Folders…, or the home folder when none are set
-    (NeuroFlow RFC 0009 §5.4). In the Mac App Store sandbox the home folder is
-    the app's container, so agents reach a folder only after it's added there;
-    a security-scoped bookmark keeps it readable across launches. Paths the person
-    picks in the native dialogs skip this check.
+    (NeuroFlow RFC 0009 §5.4). Paths the person picks in the native dialogs
+    skip this check.
+  - The Mac App Store build leaves the agent server out (the `agents` Cargo
+    feature): Bun links the system ICU, which App Review rejects as a non-public
+    API (guideline 2.5.1).
 
 ## How a call flows
 

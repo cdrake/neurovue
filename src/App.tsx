@@ -2279,9 +2279,8 @@ export function App(): JSX.Element {
                 <h2>App Store edition</h2>
                 <p>
                   This edition runs in Apple's app sandbox, so it leaves out the
-                  Python terminal and pipelines. NeuroVue opens only the files
-                  and folders you choose, and AI agents reach only the folders
-                  you add under View ▸ Agent Folders.
+                  Python terminal, pipelines and AI agent connections. NeuroVue
+                  opens only the files and folders you choose.
                 </p>
               </div>
             ) : null}

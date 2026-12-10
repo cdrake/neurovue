@@ -8,6 +8,9 @@ mod bookmarks;
 mod dataset;
 pub mod headless;
 #[cfg(desktop)]
+// Without `agents` (Mac App Store) the agent server never starts; the status
+// and window commands stay for the UI and file drops.
+#[cfg_attr(not(feature = "agents"), allow(dead_code))]
 mod mcp;
 #[cfg(all(desktop, feature = "pipelines"))]
 mod neuroflow;
@@ -33,7 +36,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 // The app menu bar is a desktop-only concept; iOS/Android have no `tauri::menu`.
 #[cfg(desktop)]
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 #[cfg(desktop)]
 use tauri::{Emitter, EventTarget};
 
@@ -72,6 +75,7 @@ const MENU_CLEAR_ALL: &str = "view-clear-all";
 #[cfg(desktop)]
 const MENU_CONTROLS: &str = "help-controls";
 #[cfg(desktop)]
+#[cfg(feature = "agents")]
 const MENU_AGENT_SETUP: &str = "help-agent-setup";
 #[cfg(desktop)]
 const MENU_NOTICES: &str = "help-notices";
@@ -853,7 +857,8 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         true,
         Some("CmdOrCtrl+Shift+K"),
     )?;
-    let allow_agents = CheckMenuItem::with_id(
+    #[cfg(feature = "agents")]
+    let allow_agents = tauri::menu::CheckMenuItem::with_id(
         handle,
         mcp::MENU_ALLOW_AGENTS,
         "Allow AI Agents",
@@ -863,6 +868,7 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         false,
         None::<&str>,
     )?;
+    #[cfg(feature = "agents")]
     let agent_folders = MenuItem::with_id(
         handle,
         mcp::MENU_AGENT_FOLDERS,
@@ -875,7 +881,9 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         #[cfg(feature = "pipelines")]
         &pipelines,
         &clear_all,
+        #[cfg(feature = "agents")]
         &allow_agents,
+        #[cfg(feature = "agents")]
         &agent_folders,
     ];
     let existing_view = menu.items()?.into_iter().find_map(|item| {
@@ -903,6 +911,7 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
         true,
         None::<&str>,
     )?;
+    #[cfg(feature = "agents")]
     let agent_setup = MenuItem::with_id(
         handle,
         MENU_AGENT_SETUP,
@@ -925,14 +934,24 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
     });
     match existing_help {
         Some(help_menu) => {
-            help_menu.prepend_items(&[&controls, &agent_setup])?;
+            help_menu.prepend_items(&[
+                &controls,
+                #[cfg(feature = "agents")]
+                &agent_setup,
+            ])?;
             help_menu.append_items(&[&notices, &privacy])?;
         }
         None => menu.append(&Submenu::with_items(
             handle,
             "Help",
             true,
-            &[&controls, &agent_setup, &notices, &privacy],
+            &[
+                &controls,
+                #[cfg(feature = "agents")]
+                &agent_setup,
+                &notices,
+                &privacy,
+            ],
         )?)?,
     }
     Ok(menu)
@@ -1061,7 +1080,7 @@ pub fn run() {
                 )])),
                 sample_path,
             });
-            #[cfg(desktop)]
+            #[cfg(all(desktop, feature = "agents"))]
             mcp::start_if_enabled(app.handle());
             // The iPad listens for Send to iPad from a Mac, and the Mac for
             // drawings sent back. Elsewhere nothing advertises the port, so
@@ -1083,10 +1102,12 @@ pub fn run() {
             let _ = open_privacy_policy(app.clone());
             return;
         }
+        #[cfg(feature = "agents")]
         if id == mcp::MENU_AGENT_FOLDERS {
             mcp::edit_folders(app);
             return;
         }
+        #[cfg(feature = "agents")]
         if id == mcp::MENU_ALLOW_AGENTS {
             let checked = mcp::allow_agents_item(app).and_then(|item| item.is_checked().ok());
             match checked {
