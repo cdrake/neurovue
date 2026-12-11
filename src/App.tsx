@@ -168,6 +168,11 @@ import {
   planDrop,
 } from './domain/droppedFiles'
 import {
+  currentLayoutTier,
+  type LayoutTier,
+  panelsForTierChange,
+} from './domain/layoutTier'
+import {
   type MeshLayer,
   meshColorFromHex,
   meshColorHex,
@@ -209,6 +214,7 @@ import {
 import { useAgentClient } from './hooks/useAgentClient'
 import { useClipPlanes } from './hooks/useClipPlanes'
 import { useDatasetManifest } from './hooks/useDatasetManifest'
+import { useLayoutTier } from './hooks/useLayoutTier'
 import {
   EXPRESS_VIEW_SHORTCUT,
   useExpressMenuLabel,
@@ -335,9 +341,6 @@ interface LayerSettings {
   window?: { min: number; max: number }
 }
 
-// Phone-width viewport: the workbench collapses to a single full-screen viewer
-// with the dataset/inspector panels as slide-in drawers (see the `max-width:
-// 700px` block in styles.css). iPad (~desktop width) keeps the 3-column layout.
 /** Resolves after `count` animation frames, once React's updates have laid out. */
 function nextFrames(count: number): Promise<void> {
   return new Promise((resolve) => {
@@ -357,16 +360,6 @@ function nextFrames(count: number): Promise<void> {
     step(count)
   })
 }
-
-function isPhoneViewport(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia('(max-width: 700px)').matches
-  )
-}
-
-// Below this window width the dataset panel folds to its rail (see App).
-const AUTO_COLLAPSE_WIDTH = 1100
 
 // A window an agent opened with open_window (see src-tauri/src/mcp.rs). It
 // starts empty rather than reopening the last dataset, which the launch
@@ -523,13 +516,13 @@ export function App(): JSX.Element {
   // Phones land on a 2D axial slice (clearer on a small screen); desktop/iPad
   // reopen the view the user last picked, else the multiplanar default.
   const [viewMode, setViewMode] = useState<ViewModeId>(() =>
-    isPhoneViewport()
+    currentLayoutTier() === 'compact'
       ? 'axial'
       : (loadRememberedViewMode() ?? DEFAULT_VIEW_MODE),
   )
   const [uiMode, setUiMode] = useState<UiMode>(() =>
     loadRememberedUiMode(
-      isAppleMobile() && isPhoneViewport() ? 'full' : 'express',
+      isAppleMobile() && currentLayoutTier() === 'compact' ? 'full' : 'express',
     ),
   )
   const isExpress = uiMode === 'express'
@@ -635,10 +628,12 @@ export function App(): JSX.Element {
   }
   // On a phone both side panels start collapsed (off-screen drawers) so the
   // viewer is the landing surface; on desktop/iPad they start open.
-  const [isFileListCollapsed, setIsFileListCollapsed] =
-    useState(isPhoneViewport)
-  const [isControlsCollapsed, setIsControlsCollapsed] =
-    useState(isPhoneViewport)
+  const [isFileListCollapsed, setIsFileListCollapsed] = useState(
+    () => currentLayoutTier() === 'compact',
+  )
+  const [isControlsCollapsed, setIsControlsCollapsed] = useState(
+    () => currentLayoutTier() === 'compact',
+  )
   const [isRenderMaximized, setIsRenderMaximized] = useState(false)
   const [sidePanelTab, setSidePanelTab] = useState<SidePanelTab>('inspect')
   const [isOpeningOverlay, setIsOpeningOverlay] = useState(false)
@@ -714,37 +709,20 @@ export function App(): JSX.Element {
     }
   }, [])
 
-  // `matchMedia` can be unsettled when the useState initializers above run on a
-  // cold WKWebView boot, so the phone defaults sometimes miss (app comes up in
-  // the 3D render with panels open instead of a collapsed axial view). Re-apply
-  // them once after mount, when the viewport is established. Runs a single time
-  // (app mounts once); a no-op on desktop and when the initial guess was right.
+  // Panel defaults follow the layout tier live (rotation, Split View, window
+  // resize), but only when the tier changes, so a panel the user opened stays.
+  const layoutTier = useLayoutTier()
+  const previousTierRef = useRef<LayoutTier | null>(null)
   useEffect(() => {
-    if (isPhoneViewport()) {
-      setViewMode('axial')
-      setIsFileListCollapsed(true)
-      setIsControlsCollapsed(true)
-    }
-  }, [])
-
-  // Narrow desktop windows (down to the 900px minimum) can't fit both side
-  // panels plus Browse and Viewer, so fold the dataset panel to its rail when
-  // the window starts or becomes narrow. Only on that transition: the user can
-  // reopen it and it stays open until the window crosses the line again. The
-  // Inspect panel stays, and Browse still selects volumes. Phones have their
-  // own drawer defaults above.
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    const narrow = window.matchMedia(
-      `(max-width: ${AUTO_COLLAPSE_WIDTH - 1}px)`,
-    )
-    const collapseIfNarrow = (): void => {
-      if (narrow.matches && !isPhoneViewport()) setIsFileListCollapsed(true)
-    }
-    collapseIfNarrow()
-    narrow.addEventListener('change', collapseIfNarrow)
-    return () => narrow.removeEventListener('change', collapseIfNarrow)
-  }, [])
+    const previous = previousTierRef.current
+    if (!layoutTier || layoutTier === previous) return
+    previousTierRef.current = layoutTier
+    // Phones land on a 2D axial slice; later entries keep the user's view.
+    if (previous === null && layoutTier === 'compact') setViewMode('axial')
+    const panels = panelsForTierChange(previous, layoutTier)
+    if (panels.fileList !== undefined) setIsFileListCollapsed(panels.fileList)
+    if (panels.controls !== undefined) setIsControlsCollapsed(panels.controls)
+  }, [layoutTier])
 
   useDismissableMenu(isRecentMenuOpen, recentMenuRef, () =>
     setIsRecentMenuOpen(false),
