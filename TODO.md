@@ -21,10 +21,9 @@ sequencing in `docs/roadmap.md`; provenance detail in `docs/provenance.md`. The
   drawers), medium (<1100, dataset panel on its rail), expanded. Tracked live
   with a `ResizeObserver`; panel defaults change only on tier changes. Left:
   medium as viewer-primary overlay sheets, with the OSD item below.
-- [ ] **[P1] (M) Resolve the OSD-vs-drawer duplication.** Two volume browsers
-  (`VolumeFilterPanel` list + `DatasetDesktop` OSD grid) compete for the middle;
-  phone just deletes the OSD. Make the drawer the primary index and the OSD an
-  on-demand gallery/lightbox toggle, not a permanent half-workspace.
+- [x] **[P1] (M) Resolve the OSD-vs-drawer duplication.** Done: the dataset
+  list is the index; the grid/Pipelines pane opens from the viewer's grid button
+  (Pipelines opens it too). Left: the open/closed choice isn't remembered.
 - [~] **[P2] (M) Provenance Phase 1a — manifest v2 `generatedBy`.** nvbundle v2,
   per-resource SHA-256 and import verify are done. Left: the manifest writes raw
   `derivation`, not BIDS `generatedBy`; add the PROV-JSON block. See
