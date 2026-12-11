@@ -408,7 +408,7 @@ export async function sendViewToDevice(params: {
   name: string
   volumeIds: string[]
   parts: BundlePart[]
-  views: BundleExportView[]
+  views: BundleExportView<BundlePane | SlidePane>[]
   onOffered: (code: string) => void
 }): Promise<ExportBundleResult> {
   const onOffered = new Channel<string>()
@@ -683,18 +683,23 @@ export function focusedPane(view: BundleView | null): BundlePane | undefined {
   return view.panes[view.focus ?? ''] ?? Object.values(view.panes)[0]
 }
 
-/** The slide a slide bundle's view shows, with its URL; undefined for any
- *  other bundle. */
+/** The slide a slide bundle's view shows: its URL, and the saved frame (null,
+ *  opening fitted, when it can't make a scale). Undefined for other bundles. */
 export function bundleSlide(
   bundle: Pick<BundleReadResult, 'manifest' | 'view'>,
-): (SlideFrame & { url: string }) | undefined {
+): { url: string; frame: SlideFrame | null } | undefined {
   // A slide pane stands in a view's panes in place of a BundlePane.
   const slide = (focusedPane(bundle.view)?.app as Partial<SlidePane['app']>)
     ?.slide
   const url = bundle.manifest.resources.find(
     (resource) => resource.kind === 'slide' && resource.id === slide?.resource,
   )?.url
-  return slide && url ? { ...slide, url } : undefined
+  if (!slide || !url) return undefined
+  const { center, extent } = slide
+  const usable =
+    [...center, ...extent].every(Number.isFinite) &&
+    extent.every((side) => side > 0)
+  return { url, frame: usable ? { center, extent } : null }
 }
 
 /** Count the files in a verification list that failed the integrity check. */

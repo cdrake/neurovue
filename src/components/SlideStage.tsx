@@ -4,8 +4,8 @@ import {
   type NVSlideAttribution,
   type SlideView,
 } from '@niivue/niivue'
-import { Download, LoaderCircle, X } from 'lucide-react'
-import { type JSX, useEffect, useRef, useState } from 'react'
+import { LoaderCircle, X } from 'lucide-react'
+import { type JSX, type RefObject, useEffect, useRef, useState } from 'react'
 import type { Backend } from '../domain/desktop'
 import {
   frameViewport,
@@ -17,25 +17,22 @@ import {
 
 // A 2D microscopy slide (OME-Zarr or Deep Zoom) on its own canvas, streamed
 // tile by tile. Pan by drag, zoom by pinch or wheel (NVSlideController).
-// Opens on `frame` when given (a saved view), else fits the slide.
+// Opens on `frame` when given (a saved view), else fits the slide;
+// `frameRef` reads the view on show, for a save.
 export function SlideStage({
   backend,
   url,
   frame,
+  frameRef,
   onClose,
-  onSave,
 }: {
   backend: Backend
   url: string
   frame: SlideFrame | null
+  frameRef: RefObject<(() => SlideFrame | null) | null>
   onClose: () => void
-  onSave: (frame: SlideFrame) => void
 }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const viewRef = useRef<SlideView | null>(null)
-  // Read when a slide opens, so a frame passed later doesn't move this one.
-  const startFrameRef = useRef(frame)
-  startFrameRef.current = frame
   const [error, setError] = useState<string | null>(null)
   const [attribution, setAttribution] = useState<NVSlideAttribution | null>(
     null,
@@ -48,7 +45,7 @@ export function SlideStage({
     const abort = new AbortController()
     let slide: NVSlide | null = null
     let view: SlideView | null = null
-    let pending = startFrameRef.current
+    let pending = frame
     setError(null)
     setAttribution(null)
     setLoading(true)
@@ -69,7 +66,9 @@ export function SlideStage({
           },
         })
         if (abort.signal.aborted) return view.destroy()
-        viewRef.current = view
+        const live = view
+        frameRef.current = () =>
+          live.slide && slideFrame(live.slide.viewport, live.screen())
         setAttribution(slide.manifest.attribution ?? null)
       } catch (cause) {
         if (!abort.signal.aborted)
@@ -80,12 +79,12 @@ export function SlideStage({
     })()
     return () => {
       abort.abort()
-      viewRef.current = null
+      frameRef.current = null
       // The view disposes the slide it shows.
       if (view) view.destroy()
       else slide?.dispose()
     }
-  }, [backend, url])
+  }, [backend, url, frame, frameRef])
 
   return (
     <section className="nv-slide-stage" aria-label="Microscopy slide">
@@ -97,20 +96,6 @@ export function SlideStage({
           ) : null}
           {error ?? attributionText(attribution) ?? slideName(url)}
         </span>
-        <button
-          aria-label="Save slide view"
-          className="nv-slide-button"
-          disabled={!!error || loading}
-          onClick={() => {
-            const view = viewRef.current
-            if (view?.slide)
-              onSave(slideFrame(view.slide.viewport, view.screen()))
-          }}
-          title="Save this view as a bundle"
-          type="button"
-        >
-          <Download aria-hidden="true" size={16} />
-        </button>
         <button
           aria-label="Close slide"
           className="nv-slide-button"

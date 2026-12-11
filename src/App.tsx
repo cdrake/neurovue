@@ -401,6 +401,8 @@ export function App(): JSX.Element {
   const [slideUrl, setSlideUrl] = useState<string | null>(null)
   // A saved slide view to open on; null fits the slide.
   const [slideFrame, setSlideFrame] = useState<SlideFrame | null>(null)
+  // Set by SlideStage: the view on show, for Share and Export.
+  const slideFrameRef = useRef<(() => SlideFrame | null) | null>(null)
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -1416,6 +1418,7 @@ export function App(): JSX.Element {
 
   async function handleExportBundle(): Promise<void> {
     if (isExportingBundle) return
+    if (slideUrl) return shareSlide(slideUrl, 'file')
     if (!selected) {
       setStatus('Select a volume before exporting a bundle.', 'error')
       return
@@ -1450,28 +1453,54 @@ export function App(): JSX.Element {
     }
   }
 
-  async function handleSaveSlide(url: string, frame: SlideFrame) {
-    if (isExportingBundle) return
-    setIsExportingBundle(true)
+  // The slide on show travels alone: its view, the slide linked by URL.
+  async function shareSlide(
+    url: string,
+    to: 'file' | 'airdrop' | SendTarget,
+  ): Promise<void> {
+    const frame = slideFrameRef.current?.()
+    if (!frame) {
+      setStatus('Wait for the slide to load before sharing it.', 'error')
+      return
+    }
+    const setBusy = to === 'file' ? setIsExportingBundle : setIsSharingBundle
+    const name = slideName(url)
+    const bundle = {
+      volumeIds: [],
+      parts: [],
+      views: [
+        { title: '', notes: '', pane: { app: { slide: { url, ...frame } } } },
+      ],
+    }
+    setBusy(true)
     try {
-      const result = await exportDatasetBundle({
-        defaultName: slideName(url),
-        volumeIds: [],
-        parts: [],
-        views: [
-          { title: '', notes: '', pane: { app: { slide: { url, ...frame } } } },
-        ],
-      })
-      setStatus(
-        result
-          ? `Saved the slide view to ${result.bundlePath}.`
-          : 'Bundle export cancelled.',
-        result ? 'success' : undefined,
-      )
+      if (to === 'airdrop') {
+        await shareViewViaAirDrop({ name, ...bundle })
+        setStatus('AirDrop sheet opened for the slide view.', 'success')
+      } else if (to !== 'file') {
+        await sendViewToDevice({
+          target: to,
+          name,
+          ...bundle,
+          onOffered: (code) =>
+            setStatus(`Waiting for ${to.name} to accept (code ${code})…`),
+        })
+        setStatus(`Sent the slide view to ${to.name}.`, 'success')
+      } else {
+        const result = await exportDatasetBundle({
+          defaultName: name,
+          ...bundle,
+        })
+        if (!result) setStatus('Bundle export cancelled.')
+        else if (!isFileDialogsAvailable)
+          setStatus('Share sheet opened for the slide view.', 'success')
+        else
+          setStatus(`Saved the slide view to ${result.bundlePath}.`, 'success')
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), 'error')
     } finally {
-      setIsExportingBundle(false)
+      setBusy(false)
     }
   }
 
@@ -1540,6 +1569,7 @@ export function App(): JSX.Element {
     wholeDataset: boolean,
   ): Promise<void> {
     if (isSharingBundle) return
+    if (slideUrl) return shareSlide(slideUrl, target)
     try {
       await sendToDevice(target, wholeDataset)
     } catch (error) {
@@ -1555,6 +1585,7 @@ export function App(): JSX.Element {
 
   async function handleShareBundle(): Promise<void> {
     if (isSharingBundle) return
+    if (slideUrl) return shareSlide(slideUrl, 'airdrop')
     if (!selected || items.length === 0) {
       setStatus('Open a dataset before sharing.', 'error')
       return
@@ -2074,8 +2105,9 @@ export function App(): JSX.Element {
     // dataset, so it isn't kept in recents either.
     const slide = bundleSlide(bundle)
     if (slide) {
-      if (items.length > 0 || meshes.length > 0) await clearAll()
-      setSlideFrame(slide)
+      // Unconditionally: this may run from a stale closure (#115).
+      await clearAll()
+      setSlideFrame(slide.frame)
       setSlideUrl(slide.url)
       setStatus(`Opening a slide from ${new URL(slide.url).host}.`, 'success')
       return true
@@ -2520,7 +2552,7 @@ export function App(): JSX.Element {
 
           {/* With AirDrop there are two ways to share, so group them under one
               menu; without it, export is the only one, so skip the menu. */}
-          {showWelcome ? null : isAirdropAvailable ? (
+          {showWelcome && !slideUrl ? null : isAirdropAvailable ? (
             <div className="nv-open-group" ref={shareMenuRef}>
               <button
                 className="nv-tool-button"
@@ -2543,15 +2575,17 @@ export function App(): JSX.Element {
                   <button
                     aria-label="Export bundle"
                     className="nv-recent-item nv-recent-open"
-                    disabled={!selected || isExportingBundle}
+                    disabled={(!selected && !slideUrl) || isExportingBundle}
                     onClick={() => {
                       setIsShareMenuOpen(false)
                       void handleExportBundle()
                     }}
                     title={
-                      selected
-                        ? 'Export dataset bundle (volumes + this view) — one file you can share'
-                        : 'Select a volume to export a bundle'
+                      slideUrl
+                        ? 'Save this slide view as a bundle; it links the slide, which stays online'
+                        : selected
+                          ? 'Export dataset bundle (volumes + this view) — one file you can share'
+                          : 'Select a volume to export a bundle'
                     }
                     type="button"
                     role="menuitem"
@@ -2562,9 +2596,11 @@ export function App(): JSX.Element {
                         Export bundle…
                       </span>
                       <span className="nv-recent-item-path">
-                        {selected
-                          ? 'Volumes plus this view, as a .nvb file'
-                          : 'Select a volume first'}
+                        {slideUrl
+                          ? 'This slide view, as a .nvb file'
+                          : selected
+                            ? 'Volumes plus this view, as a .nvb file'
+                            : 'Select a volume first'}
                       </span>
                     </span>
                   </button>
@@ -2572,15 +2608,17 @@ export function App(): JSX.Element {
                     <button
                       aria-label="Share dataset via AirDrop"
                       className="nv-recent-item nv-recent-open"
-                      disabled={!selected || isSharingBundle}
+                      disabled={(!selected && !slideUrl) || isSharingBundle}
                       onClick={() => {
                         setIsShareMenuOpen(false)
                         void handleShareBundle()
                       }}
                       title={
-                        selected
-                          ? 'AirDrop the whole dataset — recipient can browse and pick any volume'
-                          : 'Open a dataset to share via AirDrop'
+                        slideUrl
+                          ? 'AirDrop this slide view'
+                          : selected
+                            ? 'AirDrop the whole dataset — recipient can browse and pick any volume'
+                            : 'Open a dataset to share via AirDrop'
                       }
                       type="button"
                       role="menuitem"
@@ -2591,9 +2629,11 @@ export function App(): JSX.Element {
                           Send via AirDrop…
                         </span>
                         <span className="nv-recent-item-path">
-                          {selected
-                            ? 'The whole dataset; the recipient picks any volume'
-                            : 'Open a dataset first'}
+                          {slideUrl
+                            ? 'This slide view'
+                            : selected
+                              ? 'The whole dataset; the recipient picks any volume'
+                              : 'Open a dataset first'}
                         </span>
                       </span>
                     </button>
@@ -2616,45 +2656,52 @@ export function App(): JSX.Element {
                   ) : (
                     sendTargets.flatMap((target) => {
                       const key = `${target.name}@${target.host}:${target.port}`
-                      return [false, true].map((wholeDataset) => (
-                        <button
-                          aria-label={
-                            wholeDataset
-                              ? `Send dataset to ${target.name}`
-                              : `Send this view to ${target.name}`
-                          }
-                          className="nv-recent-item nv-recent-open"
-                          disabled={!selected || isSharingBundle}
-                          key={`${key}:${wholeDataset}`}
-                          onClick={() => {
-                            setIsShareMenuOpen(false)
-                            void handleSendToDevice(target, wholeDataset)
-                          }}
-                          title={
-                            wholeDataset
-                              ? `Send every volume straight into NeuroVue on ${target.name}`
-                              : `Send the selected volume and its overlays straight into NeuroVue on ${target.name}`
-                          }
-                          type="button"
-                          role="menuitem"
-                        >
-                          <Tablet size={14} />
-                          <span className="nv-menu-item-text">
-                            <span className="nv-recent-item-name">
-                              {wholeDataset
+                      // A slide has no dataset to send whole.
+                      return (slideUrl ? [false] : [false, true]).map(
+                        (wholeDataset) => (
+                          <button
+                            aria-label={
+                              wholeDataset
                                 ? `Send dataset to ${target.name}`
-                                : `Send ${selected?.label ?? 'volume'} to ${target.name}`}
+                                : `Send this view to ${target.name}`
+                            }
+                            className="nv-recent-item nv-recent-open"
+                            disabled={
+                              (!selected && !slideUrl) || isSharingBundle
+                            }
+                            key={`${key}:${wholeDataset}`}
+                            onClick={() => {
+                              setIsShareMenuOpen(false)
+                              void handleSendToDevice(target, wholeDataset)
+                            }}
+                            title={
+                              wholeDataset
+                                ? `Send every volume straight into NeuroVue on ${target.name}`
+                                : `Send the selected volume and its overlays straight into NeuroVue on ${target.name}`
+                            }
+                            type="button"
+                            role="menuitem"
+                          >
+                            <Tablet size={14} />
+                            <span className="nv-menu-item-text">
+                              <span className="nv-recent-item-name">
+                                {wholeDataset
+                                  ? `Send dataset to ${target.name}`
+                                  : `Send ${slideUrl ? 'slide' : (selected?.label ?? 'volume')} to ${target.name}`}
+                              </span>
+                              <span className="nv-recent-item-path">
+                                {slideUrl
+                                  ? 'This slide view; opens there once accepted'
+                                  : !selected
+                                    ? 'Open a dataset first'
+                                    : wholeDataset
+                                      ? `All ${items.length} volume${items.length === 1 ? '' : 's'}; opens there once accepted`
+                                      : 'This view; opens there once accepted'}
+                              </span>
                             </span>
-                            <span className="nv-recent-item-path">
-                              {!selected
-                                ? 'Open a dataset first'
-                                : wholeDataset
-                                  ? `All ${items.length} volume${items.length === 1 ? '' : 's'}; opens there once accepted`
-                                  : 'This view; opens there once accepted'}
-                            </span>
-                          </span>
-                        </button>
-                      ))
+                          </button>
+                        ),
+                      )
                     })
                   )}
                 </div>
@@ -2664,12 +2711,14 @@ export function App(): JSX.Element {
             <button
               aria-label="Export bundle"
               className="nv-tool-button"
-              disabled={!selected || isExportingBundle}
+              disabled={(!selected && !slideUrl) || isExportingBundle}
               onClick={handleExportBundle}
               title={
-                selected
-                  ? 'Export dataset bundle (volumes + this view) — one file you can share'
-                  : 'Select a volume to export a bundle'
+                slideUrl
+                  ? 'Save this slide view as a bundle'
+                  : selected
+                    ? 'Export dataset bundle (volumes + this view) — one file you can share'
+                    : 'Select a volume to export a bundle'
               }
               type="button"
             >
@@ -2758,7 +2807,7 @@ export function App(): JSX.Element {
           url={slideUrl}
           frame={slideFrame}
           onClose={() => setSlideUrl(null)}
-          onSave={(frame) => void handleSaveSlide(slideUrl, frame)}
+          frameRef={slideFrameRef}
         />
       ) : showWelcome ? (
         <WelcomeScreen
