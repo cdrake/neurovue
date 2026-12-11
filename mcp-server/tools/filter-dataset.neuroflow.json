@@ -3,8 +3,8 @@
   "neuroflow": "0.1.1",
   "kind": "tool",
   "id": "org.neurovue/filter-dataset",
-  "version": "1.0.0",
-  "description": "Filters the volumes a NeuroVue window lists in its dataset pane, by text and by image type or role, and shows the pane. Each call replaces the filter; a call with no filters lists every volume again.",
+  "version": "1.1.0",
+  "description": "Filters the volumes a NeuroVue window lists in its dataset pane, by text and by image type, role or folder, and shows the pane. Each call replaces the filter; a call with no filters lists every volume again.",
   "inputs": {
     "query": {
       "type": "core:string",
@@ -20,12 +20,17 @@
       "type": "core:array<core:string>",
       "description": "Roles to keep: \"Source\", \"Derived\" or \"Overlay\".",
       "optional": true
+    },
+    "folders": {
+      "type": "core:array<core:string>",
+      "description": "Folders directly under the dataset root to keep, such as a scanner's \"3T\" or \"7T\"; \"Top level\" for volumes in the root itself.",
+      "optional": true
     }
   },
   "outputs": {
     "listed": {
       "type": "core:json",
-      "description": "The volumes the filter keeps, out of how many, with the image types and roles the dataset has and how many of each."
+      "description": "The volumes the filter keeps, out of how many, with the image types, roles and folders the dataset has and how many of each."
     }
   },
   "extensions": {
@@ -42,7 +47,7 @@
     "neuroflow/usage": {
       "useWhen": [
         "Narrow a large dataset to the volumes of one type, subject or task, so the person sees just those.",
-        "Learn which image types and roles a dataset has."
+        "Learn which image types, roles and folders a dataset has."
       ],
       "effects": [
         "Switches the window out of Express to the dataset view, so its dataset pane shows; set_window_mode with express switches it back. The viewer is not reloaded."
@@ -52,7 +57,7 @@
           "match": {
             "contains": "No volume has"
           },
-          "meaning": "An image type or role is not one the dataset has.",
+          "meaning": "An image type, role or folder is not one the dataset has.",
           "remedy": "Use one of the values the error lists.",
           "retry": "after-fix"
         }

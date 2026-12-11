@@ -236,6 +236,7 @@ function neuroVueHandlers(actions: () => NeuroVueAgentActions): Handlers {
         query: typeof params.query === 'string' ? params.query : undefined,
         imageTypes: stringList(params, 'image_types'),
         roles: stringList(params, 'roles'),
+        folders: stringList(params, 'folders'),
       }),
     'neurovue.zoom_dataset': async (params) =>
       actions().zoomDataset({

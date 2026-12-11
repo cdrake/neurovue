@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { DesktopItem } from '../domain/desktop'
 import {
   volumeFacetValue,
+  volumeFolderLabel,
   volumeImageTypeLabel,
   volumeRoleLabel,
   volumeSearchText,
@@ -13,12 +14,14 @@ export interface VolumeFilters {
   selectedImageTypes: Set<string>
   selectedFormats: Set<string>
   selectedDtypes: Set<string>
+  selectedFolders: Set<string>
   filteredItems: DesktopItem[]
   setQuery: (query: string) => void
   toggleRole: (value: string) => void
   toggleImageType: (value: string) => void
   toggleFormat: (value: string) => void
   toggleDtype: (value: string) => void
+  toggleFolder: (value: string) => void
   /** Clear the query and all facet selections (leaves the selection). */
   clearFilters: () => void
   /** Replace the query and facet selections; an absent field matches all. */
@@ -32,6 +35,7 @@ export interface VolumeFilterValues {
   imageTypes?: string[]
   formats?: string[]
   dtypes?: string[]
+  folders?: string[]
 }
 
 function toggleValue(set: Set<string>, value: string): Set<string> {
@@ -60,6 +64,9 @@ export function useVolumeFilters(items: DesktopItem[]): VolumeFilters {
   const [selectedDtypes, setSelectedDtypes] = useState<Set<string>>(
     () => new Set(),
   )
+  const [selectedFolders, setSelectedFolders] = useState<Set<string>>(
+    () => new Set(),
+  )
 
   const filteredItems = useMemo(
     () =>
@@ -69,11 +76,13 @@ export function useVolumeFilters(items: DesktopItem[]): VolumeFilters {
         imageTypes: [...selectedImageTypes],
         formats: [...selectedFormats],
         dtypes: [...selectedDtypes],
+        folders: [...selectedFolders],
       }),
     [
       items,
       query,
       selectedDtypes,
+      selectedFolders,
       selectedFormats,
       selectedImageTypes,
       selectedRoles,
@@ -86,6 +95,7 @@ export function useVolumeFilters(items: DesktopItem[]): VolumeFilters {
     setSelectedImageTypes(new Set())
     setSelectedFormats(new Set())
     setSelectedDtypes(new Set())
+    setSelectedFolders(new Set())
   }
 
   function setFilters(filters: VolumeFilterValues): void {
@@ -94,6 +104,7 @@ export function useVolumeFilters(items: DesktopItem[]): VolumeFilters {
     setSelectedImageTypes(new Set(filters.imageTypes))
     setSelectedFormats(new Set(filters.formats))
     setSelectedDtypes(new Set(filters.dtypes))
+    setSelectedFolders(new Set(filters.folders))
   }
 
   return {
@@ -102,6 +113,7 @@ export function useVolumeFilters(items: DesktopItem[]): VolumeFilters {
     selectedImageTypes,
     selectedFormats,
     selectedDtypes,
+    selectedFolders,
     filteredItems,
     setQuery,
     toggleRole: (value) =>
@@ -112,6 +124,8 @@ export function useVolumeFilters(items: DesktopItem[]): VolumeFilters {
       setSelectedFormats((current) => toggleValue(current, value)),
     toggleDtype: (value) =>
       setSelectedDtypes((current) => toggleValue(current, value)),
+    toggleFolder: (value) =>
+      setSelectedFolders((current) => toggleValue(current, value)),
     clearFilters,
     setFilters,
   }
@@ -132,6 +146,7 @@ export function filterVolumes(
       keeps(filters.imageTypes, volumeImageTypeLabel(item)) &&
       keeps(filters.formats, volumeFacetValue(item.format)) &&
       keeps(filters.dtypes, volumeFacetValue(item.dtype)) &&
+      keeps(filters.folders, volumeFolderLabel(item)) &&
       (!normalized || volumeSearchText(item).includes(normalized)),
   )
 }

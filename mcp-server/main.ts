@@ -104,6 +104,7 @@ const neurovue: Extension = {
         query: z.string(),
         image_types: z.array(z.string().min(1)),
         roles: z.array(z.string().min(1)),
+        folders: z.array(z.string().min(1)),
       },
       ({ tab, ...filters }) =>
         context.answer('neurovue.filter_dataset', filters, {

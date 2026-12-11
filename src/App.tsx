@@ -205,6 +205,7 @@ import {
 import {
   formatVoxelSpacing,
   volumeFacetCounts,
+  volumeFolderLabel,
   volumeImageTypeDisplay,
   volumeImageTypeLabel,
   volumeRoleLabel,
@@ -753,12 +754,14 @@ export function App(): JSX.Element {
     selectedImageTypes,
     selectedFormats,
     selectedDtypes,
+    selectedFolders,
     filteredItems,
     setQuery,
     toggleRole,
     toggleImageType,
     toggleFormat,
     toggleDtype,
+    toggleFolder,
     clearFilters,
     setFilters,
   } = useVolumeFilters(items)
@@ -1670,6 +1673,12 @@ export function App(): JSX.Element {
         const facets = {
           imageTypes: volumeFacetCounts(items, volumeImageTypeLabel),
           roles: volumeFacetCounts(items, volumeRoleLabel),
+          folders: volumeFacetCounts(items, volumeFolderLabel),
+        }
+        const facetNames = {
+          imageTypes: 'image type',
+          roles: 'role',
+          folders: 'folder',
         }
         for (const [key, counts] of Object.entries(facets)) {
           const unknown = filters[key as keyof typeof facets]?.filter(
@@ -1677,7 +1686,7 @@ export function App(): JSX.Element {
           )
           if (unknown?.length) {
             throw new Error(
-              `No volume has ${key === 'roles' ? 'role' : 'image type'} ${unknown.join(', ')}; ` +
+              `No volume has ${facetNames[key as keyof typeof facets]} ${unknown.join(', ')}; ` +
                 `this dataset has ${[...counts.keys()].join(', ')}.`,
             )
           }
@@ -1689,6 +1698,7 @@ export function App(): JSX.Element {
           of: items.length,
           imageTypes: Object.fromEntries(facets.imageTypes),
           roles: Object.fromEntries(facets.roles),
+          folders: Object.fromEntries(facets.folders),
         }
       },
       zoomDataset: async ({ zoom, volume }) => {
@@ -2806,6 +2816,7 @@ export function App(): JSX.Element {
                   query={query}
                   selected={selected}
                   selectedDtypes={selectedDtypes}
+                  selectedFolders={selectedFolders}
                   selectedFormats={selectedFormats}
                   selectedImageTypes={selectedImageTypes}
                   selectedRoles={selectedRoles}
@@ -2813,6 +2824,7 @@ export function App(): JSX.Element {
                   onQueryChange={setQuery}
                   onSelect={(item) => showVolume(item.id)}
                   onToggleDtype={toggleDtype}
+                  onToggleFolder={toggleFolder}
                   onToggleFormat={toggleFormat}
                   onToggleImageType={toggleImageType}
                   onToggleRole={toggleRole}

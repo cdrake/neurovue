@@ -5,6 +5,7 @@ import {
   volumeDisplayLabel,
   volumeFacetCounts,
   volumeFacetValue,
+  volumeFolderLabel,
   volumeImageTypeDisplay,
   volumeImageTypeLabel,
   volumeRoleLabel,
@@ -16,12 +17,17 @@ import {
   StablePreviewImage,
 } from './StablePreviewImage'
 
+// More top-level folders than this are per-subject or per-series folders (a
+// BIDS dataset's sub-*), which the search box already narrows.
+const MAX_FOLDER_FACETS = 12
+
 export interface VolumeFilterPanelProps {
   filteredItems: DesktopItem[]
   items: DesktopItem[]
   query: string
   selected: DesktopItem | null
   selectedDtypes: Set<string>
+  selectedFolders: Set<string>
   selectedFormats: Set<string>
   selectedImageTypes: Set<string>
   selectedRoles: Set<string>
@@ -29,6 +35,7 @@ export interface VolumeFilterPanelProps {
   onQueryChange: (query: string) => void
   onSelect: (item: DesktopItem) => void
   onToggleDtype: (value: string) => void
+  onToggleFolder: (value: string) => void
   onToggleFormat: (value: string) => void
   onToggleImageType: (value: string) => void
   onToggleRole: (value: string) => void
@@ -40,6 +47,7 @@ export function VolumeFilterPanel({
   query,
   selected,
   selectedDtypes,
+  selectedFolders,
   selectedFormats,
   selectedImageTypes,
   selectedRoles,
@@ -47,6 +55,7 @@ export function VolumeFilterPanel({
   onQueryChange,
   onSelect,
   onToggleDtype,
+  onToggleFolder,
   onToggleFormat,
   onToggleImageType,
   onToggleRole,
@@ -67,12 +76,17 @@ export function VolumeFilterPanel({
     () => volumeFacetCounts(items, (item) => volumeFacetValue(item.dtype)),
     [items],
   )
+  const folderCounts = useMemo(() => {
+    const counts = volumeFacetCounts(items, volumeFolderLabel)
+    return counts.size > MAX_FOLDER_FACETS ? new Map<string, number>() : counts
+  }, [items])
   const hasFilters =
     query.trim().length > 0 ||
     selectedRoles.size > 0 ||
     selectedImageTypes.size > 0 ||
     selectedFormats.size > 0 ||
-    selectedDtypes.size > 0
+    selectedDtypes.size > 0 ||
+    selectedFolders.size > 0
 
   return (
     <div className="nv-volume-filter">
@@ -98,6 +112,12 @@ export function VolumeFilterPanel({
           </button>
         </div>
 
+        <VolumeFacetGroup
+          counts={folderCounts}
+          selected={selectedFolders}
+          title="Folder"
+          onToggle={onToggleFolder}
+        />
         <VolumeFacetGroup
           counts={roleCounts}
           selected={selectedRoles}

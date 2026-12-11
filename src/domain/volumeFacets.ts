@@ -124,6 +124,15 @@ function shortVolumeName(path: string): string {
   return label.join(' · ')
 }
 
+/** The folder directly under the dataset root holding the volume, such as a
+ *  scanner's "3T" or "7T"; derived volumes keep their source's. */
+export function volumeFolderLabel(item: DesktopItem): string {
+  // A derived label is "<source label> / <operation>"; Windows labels use backslashes.
+  const path = item.label.split(' / ')[0].trim()
+  const slash = path.search(/[\\/]/)
+  return slash > 0 ? path.slice(0, slash) : 'Top level'
+}
+
 export function volumeFacetValue(value: string | null | undefined): string {
   const normalized = value?.trim()
   return normalized && normalized.length > 0 ? normalized : 'Unknown'
