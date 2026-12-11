@@ -726,6 +726,22 @@ export function App(): JSX.Element {
     if (panels.controls !== undefined) setIsControlsCollapsed(panels.controls)
   }, [layoutTier])
 
+  // iPadOS 26 draws a window's controls over its top-left corner without
+  // reporting them as a safe area, so the header clears them in a window.
+  useEffect(() => {
+    if (!isAppleMobile()) return
+    const root = document.documentElement
+    const observer = new ResizeObserver(() =>
+      root.classList.toggle(
+        'is-windowed',
+        root.clientWidth + root.clientHeight <
+          screen.width + screen.height - 20,
+      ),
+    )
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [])
+
   useDismissableMenu(isRecentMenuOpen, recentMenuRef, () =>
     setIsRecentMenuOpen(false),
   )

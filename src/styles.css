@@ -140,6 +140,10 @@ button {
   padding: 0 14px;
 }
 
+.is-windowed .nv-topbar {
+  padding-left: 84px;
+}
+
 .nv-status {
   border-top: 1px solid var(--line);
   border-bottom: 0;
@@ -3289,6 +3293,25 @@ button {
 
   .nv-volume-filter-details {
     max-height: clamp(96px, 20vh, 132px);
+  }
+}
+
+/* A landscape phone's drawer is too short to split three ways: it scrolls
+   as a whole, and the volume list takes most of a screenful. */
+@media (pointer: coarse) and (max-height: 500px) {
+  .nv-volume-filter {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+  }
+
+  .nv-volume-results-panel .nv-volume-list {
+    flex: none;
+    height: 70vh;
+  }
+
+  .nv-volume-filter-details {
+    max-height: none;
   }
 }
 

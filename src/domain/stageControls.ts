@@ -293,6 +293,11 @@ export class StageControls implements OverlayRenderer {
   private layoutSignature = ''
   // The tools fold away to show the image (a phone's pane is mostly tools).
   private toolsHidden = false
+  // A pane too narrow for one tool row folds the tools when it narrows, so
+  // they don't wrap over the image, and unfolds them when it widens again.
+  private toolRowWidth = 0
+  private toolsCrowded = false
+  private toolsAutoFolded = false
   // A short pane can't fit both the tool palette and the tool row it covers
   // (Draw, Send, Save mask): there Hide folds only the palette.
   private paletteCrowds = false
@@ -365,6 +370,7 @@ export class StageControls implements OverlayRenderer {
   toggleTools(): void {
     if (this.paletteFolded) this.paletteFolded = false
     else this.toolsHidden = !this.toolsHidden
+    this.toolsAutoFolded = false
     this.layoutSignature = ''
     this.controls.requestRedraw()
   }
@@ -373,6 +379,7 @@ export class StageControls implements OverlayRenderer {
   setToolsHidden(hidden: boolean): void {
     this.paletteFolded = false
     this.toolsHidden = hidden
+    this.toolsAutoFolded = false
     this.layoutSignature = ''
     this.controls.requestRedraw()
   }
@@ -857,6 +864,18 @@ export class StageControls implements OverlayRenderer {
     const right = width - EDGE
     const rowEnd = { x: EDGE + lookWidth, y: 0 }
     for (const spec of row) flow(rowEnd, buttonWidth(spec), gapBefore(spec))
+    if (shown) this.toolRowWidth = rowEnd.x + EDGE
+    const crowded = this.toolRowWidth > width
+    const narrowed =
+      crowded && !this.toolsCrowded && shown && !tooling && !picked
+    const widened = !crowded && this.toolsAutoFolded
+    this.toolsCrowded = crowded
+    if (narrowed || widened) {
+      this.toolsHidden = narrowed
+      this.toolsAutoFolded = narrowed
+      this.layout(state, width, height, frame)
+      return
+    }
     // A row that would run into the view modes (a narrow pane) drops below
     // them, and wraps where even the full width is too narrow (a phone).
     const modesLeft = width - EDGE - (modes?.width ?? 0)
