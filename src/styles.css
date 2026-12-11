@@ -1184,11 +1184,27 @@ button {
   background: var(--panel);
 }
 
-.nv-render-maximize {
+.nv-viewer-actions {
   position: absolute;
   top: 14px;
   right: 14px;
   z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.nv-browse-toggle[aria-pressed="true"] {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.nv-split-workspace.is-browse-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nv-split-workspace.is-browse-closed > .nv-dataset-pane,
+.nv-split-workspace.is-browse-closed > .nv-splitter {
+  display: none;
 }
 
 .nv-inspector-tools {
@@ -1806,8 +1822,8 @@ button {
 }
 
 .nv-niivue-title {
-  /* Leave room at the right for the full-screen toggle button. */
-  right: 50px;
+  /* Leave room at the right for the grid and full-screen buttons. */
+  right: 84px;
 }
 
 /* File name with the ellipsis in the middle: the head shrinks, the tail
@@ -3374,8 +3390,12 @@ button {
     grid-template-columns: 1fr;
   }
   .nv-dataset-pane,
-  .nv-splitter {
+  .nv-splitter,
+  .nv-browse-toggle {
     display: none;
+  }
+  .nv-niivue-title {
+    right: 50px;
   }
 
   .nv-mobile-only {
@@ -3553,8 +3573,13 @@ button {
 
   .nv-app.is-express .nv-sidebar,
   .nv-app.is-express .nv-dataset-pane,
-  .nv-app.is-express .nv-splitter {
+  .nv-app.is-express .nv-splitter,
+  .nv-app.is-express .nv-browse-toggle {
     display: none;
+  }
+
+  .nv-app.is-express .nv-niivue-title {
+    right: 50px;
   }
 
   .nv-app.is-express .nv-split-workspace {
@@ -3945,7 +3970,7 @@ button {
 /* Present mode: the viewer fills the screen beside the floating controls
    (collapsed on entry) and the bar sits below the stage, clear of the
    colorbar and slice slider drawn at the canvas foot. */
-.nv-app.is-presenting .nv-render-maximize,
+.nv-app.is-presenting .nv-viewer-actions,
 .nv-app.is-presenting .nv-niivue-title {
   display: none;
 }
