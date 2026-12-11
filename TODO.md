@@ -16,12 +16,11 @@ sequencing in `docs/roadmap.md`; provenance detail in `docs/provenance.md`. The
 - [x] **[P1] (M) Layer-role → NiiVue volume-index map.** Done (7a7c553): layers
   map to NiiVue volumes by item id (`loadedLayerIdsRef`), roles via `kind` +
   `isAtlas`, bundles store layers by id.
-- [ ] **[P1] (M) Replace the single 700px breakpoint with a 3-tier `ResizeObserver`
-  model** (`compact`/`medium`/`expanded`), tier from the app-root element width
-  (not `matchMedia` read once at mount — also the cold-boot race + Split-View/
-  rotation desync root cause), plus an independent `inputClass` from
-  `(pointer: coarse)`. Makes iPad usable (portrait = phone-grown, landscape =
-  desktop) and touch-correct at any width. See `docs/roadmap.md` §3.
+- [x] **[P1] (M) 3-tier layout.** Done: `src/domain/layoutTier.ts` —
+  compact (≤700px, or a touch pane ≤500px tall, so iPhone landscape gets the
+  drawers), medium (<1100, dataset panel on its rail), expanded. Tracked live
+  with a `ResizeObserver`; panel defaults change only on tier changes. Left:
+  medium as viewer-primary overlay sheets, with the OSD item below.
 - [ ] **[P1] (M) Resolve the OSD-vs-drawer duplication.** Two volume browsers
   (`VolumeFilterPanel` list + `DatasetDesktop` OSD grid) compete for the middle;
   phone just deletes the OSD. Make the drawer the primary index and the OSD an

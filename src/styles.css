@@ -3315,7 +3315,7 @@ button {
 
 /* Phone layout: collapse the 3-column workbench to a full-screen NiiVue viewer
    with the dataset + controls panels as slide-in drawers. iPad keeps desktop. */
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .nv-workbench {
     grid-template-columns: 1fr;
   }
@@ -3544,7 +3544,9 @@ button {
 /* Express view (MRIcroGL/Surfice layout): no dataset browser, the viewer fills
    the window and the tool panel sits on the left. Phones already show a single
    viewer with drawers, so this only reshapes the desktop grid. */
-@media (min-width: 701px) {
+/* Not compact: the inverse of the compact query, in level-3 syntax for iOS 15. */
+@media (min-width: 701px) and (min-height: 501px),
+  (min-width: 701px) and (pointer: fine), (min-width: 701px) and (pointer: none) {
   .nv-app.is-express .nv-workbench {
     grid-template-columns: var(--controls-width) minmax(0, 1fr);
   }
@@ -4009,7 +4011,7 @@ button {
   display: none;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .nv-present-bar button.nv-mobile-only {
     display: inline-flex;
   }
