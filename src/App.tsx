@@ -26,7 +26,6 @@ import {
   GripVertical,
   Keyboard,
   Layers,
-  LayoutGrid,
   LayoutPanelLeft,
   LoaderCircle,
   Maximize2,
@@ -235,7 +234,7 @@ import { filterVolumes, useVolumeFilters } from './hooks/useVolumeFilters'
 import { useVolumeMetadata } from './hooks/useVolumeMetadata'
 
 const MIN_SPLIT = 34
-const MAX_SPLIT = 68
+const MAX_SPLIT = 80
 const DEFAULT_BASE_COLORMAP = 'gray'
 const DEFAULT_ATLAS_COLORMAP = 'actc'
 const DEFAULT_OVERLAY_COLORMAPS = ['magma', 'viridis', 'actc'] as const
@@ -588,14 +587,12 @@ export function App(): JSX.Element {
     resetClipPlanes,
     applyClipPlanes,
   } = useClipPlanes()
-  const [splitPercent, setSplitPercent] = useState(52)
+  // Dataset view: the grid is the hero, the viewer a preview at its side.
+  const [splitPercent, setSplitPercent] = useState(66)
   const [desktopZoom, setDesktopZoom] = useState(1)
   const [mouseContext, setMouseContext] = useState<MouseContext>(null)
   const [hasPipelines, setHasPipelines] = useState(false)
   const [leftPane, setLeftPane] = useState<'dataset' | 'pipelines'>('dataset')
-  // The grid and pipelines pane opens on demand: the dataset list is the index,
-  // so the viewer keeps the middle by default.
-  const [isBrowseOpen, setIsBrowseOpen] = useState(false)
   const [pipelinesMounted, setPipelinesMounted] = useState(false)
   // The Operations button bumps this to open Pipelines with "Selected only".
   const [preferSelected, setPreferSelected] = useState(0)
@@ -616,7 +613,6 @@ export function App(): JSX.Element {
   }
   function showLeftPane(pane: 'dataset' | 'pipelines'): void {
     setLeftPane(pane)
-    setIsBrowseOpen(true)
     if (pane === 'pipelines') setPipelinesMounted(true)
   }
   const pipelineAgentRef = useRef<PipelineAgent | null>(null)
@@ -2833,7 +2829,7 @@ export function App(): JSX.Element {
             </aside>
 
             <section
-              className={`nv-split-workspace ${isBrowseOpen ? '' : 'is-browse-closed'}`}
+              className="nv-split-workspace"
               ref={splitRef}
               style={{ '--split-left': `${splitPercent}%` } as CSSProperties}
             >
@@ -2948,40 +2944,26 @@ export function App(): JSX.Element {
                         : '3D'}
                   </em>
                 </div>
-                <div className="nv-viewer-actions">
-                  <button
-                    aria-label="Dataset grid"
-                    aria-pressed={isBrowseOpen}
-                    className="nv-pane-icon-button nv-browse-toggle"
-                    onClick={() => setIsBrowseOpen((open) => !open)}
-                    title={isBrowseOpen ? 'Hide grid' : 'Show grid'}
-                    type="button"
-                  >
-                    <LayoutGrid size={16} />
-                  </button>
-                  <button
-                    aria-label={
-                      isRenderMaximized
-                        ? 'Exit full screen'
-                        : 'View NiiVue full screen'
-                    }
-                    aria-pressed={isRenderMaximized}
-                    className="nv-pane-icon-button nv-render-maximize"
-                    onClick={() => setIsRenderMaximized((value) => !value)}
-                    title={
-                      isRenderMaximized
-                        ? 'Exit full screen (Esc)'
-                        : 'Full screen'
-                    }
-                    type="button"
-                  >
-                    {isRenderMaximized ? (
-                      <Minimize2 size={16} />
-                    ) : (
-                      <Maximize2 size={16} />
-                    )}
-                  </button>
-                </div>
+                <button
+                  aria-label={
+                    isRenderMaximized
+                      ? 'Exit full screen'
+                      : 'View NiiVue full screen'
+                  }
+                  aria-pressed={isRenderMaximized}
+                  className="nv-pane-icon-button nv-render-maximize"
+                  onClick={() => setIsRenderMaximized((value) => !value)}
+                  title={
+                    isRenderMaximized ? 'Exit full screen (Esc)' : 'Full screen'
+                  }
+                  type="button"
+                >
+                  {isRenderMaximized ? (
+                    <Minimize2 size={16} />
+                  ) : (
+                    <Maximize2 size={16} />
+                  )}
+                </button>
                 {isPresenting ? (
                   <PresentBar
                     current={deckStep}
@@ -3080,7 +3062,7 @@ export function App(): JSX.Element {
                 </button>
               </div>
 
-              {isExpress || !isBrowseOpen ? null : (
+              {isExpress ? null : (
                 <fieldset
                   className="nv-inspector-tools"
                   aria-label="Dataset grid zoom"

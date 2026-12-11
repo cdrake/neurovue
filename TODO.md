@@ -21,9 +21,10 @@ sequencing in `docs/roadmap.md`; provenance detail in `docs/provenance.md`. The
   drawers), medium (<1100, dataset panel on its rail), expanded. Tracked live
   with a `ResizeObserver`; panel defaults change only on tier changes. Left:
   medium as viewer-primary overlay sheets, with the OSD item below.
-- [x] **[P1] (M) Resolve the OSD-vs-drawer duplication.** Done: the dataset
-  list is the index; the grid/Pipelines pane opens from the viewer's grid button
-  (Pipelines opens it too). Left: the open/closed choice isn't remembered.
+- [x] **[P1] (M) Resolve the OSD-vs-drawer duplication.** Decided: in Dataset
+  view the grid is the hero (two-thirds of the middle) and the viewer is a
+  preview at its side; Express is the viewer-first layout. An on-demand grid
+  toggle (#143) was reverted.
 - [~] **[P2] (M) Provenance Phase 1a — manifest v2 `generatedBy`.** nvbundle v2,
   per-resource SHA-256 and import verify are done. Left: the manifest writes raw
   `derivation`, not BIDS `generatedBy`; add the PROV-JSON block. See
