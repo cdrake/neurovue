@@ -1592,7 +1592,7 @@ button {
   white-space: nowrap;
 }
 
-.nv-slide-close {
+.nv-slide-button {
   display: inline-grid;
   place-items: center;
   min-width: 44px;
@@ -1601,6 +1601,11 @@ button {
   background: var(--panel-3);
   cursor: pointer;
   pointer-events: auto;
+}
+
+.nv-slide-button:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .nv-welcome-recents li {

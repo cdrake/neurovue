@@ -6,6 +6,7 @@ import type { BlockSettings } from './blocks'
 import { type ClipPlane, resolveRuntimeCapabilities } from './desktop'
 import { keepPickedFile } from './openedFiles'
 import type { RenderShading } from './shading'
+import type { SlideFrame } from './slides'
 
 // A NeuroVue bundle (`.nvb`) is a self-describing, transport-agnostic
 // hand-off of one or more volumes plus the views set up over them. See the Rust
@@ -109,10 +110,16 @@ export interface BundlePart {
 }
 
 /** What the export commands take for one step (Rust `BundleView`). */
-export interface BundleExportView {
+/** A microscopy slide's view. Exported with the slide's `url`; read back with
+ *  `resource`, the id of its linked (by URL, not carried) slide resource. */
+export interface SlidePane {
+  app: { slide: SlideFrame & { url?: string; resource?: string } }
+}
+
+export interface BundleExportView<Pane = BundlePane> {
   title: string
   notes: string
-  pane: BundlePane
+  pane: Pane
   thumbnail?: string
 }
 
@@ -311,7 +318,7 @@ export async function exportDatasetBundle(params: {
   defaultName: string
   volumeIds: string[]
   parts: BundlePart[]
-  views: BundleExportView[]
+  views: BundleExportView<BundlePane | SlidePane>[]
 }): Promise<ExportBundleResult | null> {
   if (!(await resolveRuntimeCapabilities()).fileDialogsAvailable) {
     return shareViewViaAirDrop({
@@ -348,7 +355,7 @@ export async function shareViewViaAirDrop(params: {
   name: string
   volumeIds: string[]
   parts: BundlePart[]
-  views: BundleExportView[]
+  views: BundleExportView<BundlePane | SlidePane>[]
 }): Promise<ExportBundleResult> {
   return invoke<ExportBundleResult>('share_view_via_airdrop', {
     volumeIds: params.volumeIds,
@@ -503,12 +510,14 @@ export interface BundleVerifyEntry {
  */
 export interface BundleResource {
   id: string
-  kind: 'volume' | 'drawing' | 'mesh'
+  kind: 'volume' | 'drawing' | 'mesh' | 'slide'
   role?: string
   /** A drawing's volume. */
   base?: string
   label?: string
+  /** Absent for a slide, which is linked by `url`. */
   data: string
+  url?: string
   sha256?: string
 }
 
@@ -672,6 +681,20 @@ function fnv1a32Hex(value: string): string {
 export function focusedPane(view: BundleView | null): BundlePane | undefined {
   if (!view) return undefined
   return view.panes[view.focus ?? ''] ?? Object.values(view.panes)[0]
+}
+
+/** The slide a slide bundle's view shows, with its URL; undefined for any
+ *  other bundle. */
+export function bundleSlide(
+  bundle: Pick<BundleReadResult, 'manifest' | 'view'>,
+): (SlideFrame & { url: string }) | undefined {
+  // A slide pane stands in a view's panes in place of a BundlePane.
+  const slide = (focusedPane(bundle.view)?.app as Partial<SlidePane['app']>)
+    ?.slide
+  const url = bundle.manifest.resources.find(
+    (resource) => resource.kind === 'slide' && resource.id === slide?.resource,
+  )?.url
+  return slide && url ? { ...slide, url } : undefined
 }
 
 /** Count the files in a verification list that failed the integrity check. */

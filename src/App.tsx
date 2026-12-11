@@ -113,6 +113,7 @@ import {
   type BundlePane,
   type BundleReadResult,
   buildBundlePane,
+  bundleSlide,
   bundleVerifyFailures,
   bundleVolumeIds,
   clearStoredData,
@@ -195,6 +196,7 @@ import {
 import type { BatchTarget } from './domain/pipelineTargets'
 import { readMaskFile } from './domain/saveFile'
 import { DEFAULT_RENDER_SHADING, type RenderShading } from './domain/shading'
+import { type SlideFrame, slideName } from './domain/slides'
 import { pushCut, stackLevels } from './domain/subvolumeStack'
 import {
   loadRememberedUiMode,
@@ -397,6 +399,8 @@ export function App(): JSX.Element {
   const [backend, setBackend] = useState<Backend>(preferredBackend)
   // A microscopy slide shown in place of the Welcome screen.
   const [slideUrl, setSlideUrl] = useState<string | null>(null)
+  // A saved slide view to open on; null fits the slide.
+  const [slideFrame, setSlideFrame] = useState<SlideFrame | null>(null)
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -1446,6 +1450,31 @@ export function App(): JSX.Element {
     }
   }
 
+  async function handleSaveSlide(url: string, frame: SlideFrame) {
+    if (isExportingBundle) return
+    setIsExportingBundle(true)
+    try {
+      const result = await exportDatasetBundle({
+        defaultName: slideName(url),
+        volumeIds: [],
+        parts: [],
+        views: [
+          { title: '', notes: '', pane: { app: { slide: { url, ...frame } } } },
+        ],
+      })
+      setStatus(
+        result
+          ? `Saved the slide view to ${result.bundlePath}.`
+          : 'Bundle export cancelled.',
+        result ? 'success' : undefined,
+      )
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), 'error')
+    } finally {
+      setIsExportingBundle(false)
+    }
+  }
+
   // A whole-dataset share carries every volume, so the recipient can browse
   // and pick any of them; the views still open to a sensible default.
   function datasetShareName(selected: DesktopItem): string {
@@ -2040,6 +2069,17 @@ export function App(): JSX.Element {
     // A drawing sent back goes over the volume it was drawn on, in the
     // dataset already open, rather than replacing it.
     if (bundle.manifest.kind === 'drawing') return attachReceivedDrawing(bundle)
+
+    // A slide bundle holds a view of a slide streamed from its URL, not a
+    // dataset, so it isn't kept in recents either.
+    const slide = bundleSlide(bundle)
+    if (slide) {
+      if (items.length > 0 || meshes.length > 0) await clearAll()
+      setSlideFrame(slide)
+      setSlideUrl(slide.url)
+      setStatus(`Opening a slide from ${new URL(slide.url).host}.`, 'success')
+      return true
+    }
 
     // Load the bundle's copied volumes as the working dataset (the data/ dir
     // opens like any dataset; each volume's new id is its filename stem), but
@@ -2716,7 +2756,9 @@ export function App(): JSX.Element {
         <SlideStage
           backend={backend}
           url={slideUrl}
+          frame={slideFrame}
           onClose={() => setSlideUrl(null)}
+          onSave={(frame) => void handleSaveSlide(slideUrl, frame)}
         />
       ) : showWelcome ? (
         <WelcomeScreen
@@ -2732,7 +2774,10 @@ export function App(): JSX.Element {
           onOpenMesh={() => void loadMeshes()}
           onOpenRecent={(path) => void openRecentEntry(path)}
           onOpenSample={samplePath ? () => void openSampleDataset() : null}
-          onOpenSlide={setSlideUrl}
+          onOpenSlide={(url) => {
+            setSlideFrame(null)
+            setSlideUrl(url)
+          }}
           onRemoveRecent={removeRecent}
           onShowNotices={() => setIsNoticesOpen(true)}
           onReopenLastChange={setReopenLast}
