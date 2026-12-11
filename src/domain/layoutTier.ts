@@ -22,9 +22,12 @@ export function layoutTier(
 
 export function currentLayoutTier(): LayoutTier {
   if (typeof window === 'undefined') return 'expanded'
+  // The layout viewport, as the media queries see it: iOS reports the visual
+  // viewport in innerWidth, which runs wider when a narrowed window zooms out.
+  const { clientWidth, clientHeight } = document.documentElement
   return layoutTier(
-    window.innerWidth,
-    window.innerHeight,
+    clientWidth,
+    clientHeight,
     window.matchMedia('(pointer: coarse)').matches,
   )
 }

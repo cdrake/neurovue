@@ -342,3 +342,40 @@ test('a slider reports a tap but not a drag', async () => {
   sliders.pointerUp(at(4), rail.cy)
   expect(taps).toEqual([6])
 })
+
+test('a pane that narrows past one tool row folds the tools, and widening unfolds them', () => {
+  const buttons = new FakeButtons((spec) => spec.width ?? 60)
+  const controls = new StageControls({
+    metrics: { glyphs: new Map() },
+  } as never)
+  Object.assign(controls, {
+    buttons,
+    segmenteds: new FakeSegmenteds((spec) => 60 * (spec.segments?.length ?? 0)),
+    sliders: new FakeSliders(() => 0),
+    controls: { requestRedraw() {}, drawOverlay() {} },
+  })
+  const idle = {
+    ...phone,
+    draw: {
+      ...(phone.draw as NonNullable<StageControlsState['draw']>),
+      active: false,
+    },
+  } as StageControlsState
+  controls.update(idle, {} as never)
+  const draw = (width: number) =>
+    controls.drawOverlay({
+      bounds: { width, height: 800 },
+      dpr: 1,
+    } as OverlayFrame)
+  draw(1200)
+  expect(buttons.ids).toContain('draw')
+  draw(375)
+  expect(buttons.ids).toEqual(['tools'])
+  // Tools brings them back, wrapped, and they stay at this width.
+  ;(buttons.specs.get('tools') as unknown as { onClick(): void }).onClick()
+  draw(376)
+  expect(buttons.ids).toContain('draw')
+  draw(375)
+  draw(1200)
+  expect(buttons.ids).toContain('draw')
+})
