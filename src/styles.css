@@ -1559,6 +1559,11 @@ button {
   overflow: hidden;
 }
 
+.nv-slide-host {
+  position: absolute;
+  inset: 0;
+}
+
 .nv-slide-canvas {
   display: block;
   width: 100%;

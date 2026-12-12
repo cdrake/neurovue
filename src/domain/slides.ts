@@ -70,8 +70,13 @@ export function frameViewport(
   }
 }
 
+/** The last path segment, without the query or fragment. */
 export function slideName(url: string): string {
-  return url.replace(/\/+$/, '').split('/').pop() ?? url
+  let path = url
+  try {
+    path = new URL(url).pathname
+  } catch {}
+  return path.replace(/\/+$/, '').split('/').pop() || url
 }
 
 /** A slide by URL: Deep Zoom (.dzi) in core, else an OME-Zarr store. */

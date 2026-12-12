@@ -174,7 +174,10 @@ manifest.json
    Deep Zoom), not carried: whole-slide stores run to gigabytes and are already served. Its
    pane is `{ "app": { "slide": { "resource", "center", "extent" } } }`, in slide pixels, so it
    reopens on the same region on any screen. Such a bundle requires `NV_slides`, so an older
-   reader refuses it. `slidePlane` (a slide placed in a 3D scene) is not used.
+   reader refuses it. `slidePlane` (a slide placed in a 3D scene) is not used. A slide view
+   travels alone (one view, no volumes), and its URL must be https with a host. Opening one asks
+   first, naming the host (and the sender, for a network send), and reaches the slide before
+   closing what's open.
 7. **Interop (later):** RO-Crate export of the manifest + PROV.
 
 Decided: the `controls` hint applies on every open, not only in present mode. Deck steps are full

@@ -125,6 +125,25 @@ export interface BundleExportView<Pane = BundlePane> {
 
 /** Hands a drawing's, mesh's or thumbnail's bytes to the host ahead of an
  *  export; the export then names them by the returned SHA-256. */
+/** Quick Look and the deck show a view's thumbnail at most this wide. */
+const THUMBNAIL_WIDTH = 512
+
+/**
+ * `image` scaled to a thumbnail PNG. Draws synchronously, so a WebGL or WebGPU
+ * canvas still holds the frame drawn in this task.
+ */
+export function thumbnailPng(
+  image: CanvasImageSource & { width: number; height: number },
+): Promise<Blob> {
+  const scale = Math.min(1, THUMBNAIL_WIDTH / image.width)
+  const thumb = new OffscreenCanvas(
+    Math.max(1, Math.round(image.width * scale)),
+    Math.max(1, Math.round(image.height * scale)),
+  )
+  thumb.getContext('2d')?.drawImage(image, 0, 0, thumb.width, thumb.height)
+  return thumb.convertToBlob({ type: 'image/png' })
+}
+
 export function stageBundleBytes(bytes: Uint8Array): Promise<string> {
   return invoke<string>('stage_bundle_part', bytes)
 }
@@ -696,9 +715,10 @@ export function bundleSlide(
   )?.url
   if (!slide || !url) return undefined
   const { center, extent } = slide
+  const pair = (value: unknown): value is [number, number] =>
+    Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)
   const usable =
-    [...center, ...extent].every(Number.isFinite) &&
-    extent.every((side) => side > 0)
+    pair(center) && pair(extent) && extent.every((side) => side > 0)
   return { url, frame: usable ? { center, extent } : null }
 }
 

@@ -1166,6 +1166,9 @@ pub fn export_bundle(
     }
     // A slide-only bundle (a microscopy view) carries no volumes.
     let has_slide = views.iter().any(|view| pane_slide_url(&view.pane).is_some());
+    if has_slide && (views.len() > 1 || !volume_ids.is_empty()) {
+        return Err("export_bundle: a slide view travels alone, not in a deck or with volumes".to_string());
+    }
     if volume_ids.is_empty() && !has_slide {
         return Err("export_bundle: no volumes selected for export".to_string());
     }
@@ -1440,11 +1443,27 @@ fn pane_slide_url(pane: &Value) -> Option<&str> {
     pane["app"]["slide"]["url"].as_str()
 }
 
-/// Opening a bundle fetches its slides, so only https URLs travel.
+/// Opening a bundle fetches its slides, so only https URLs with a host travel.
 fn is_https_url(url: &str) -> bool {
-    url.get(..8)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
-        && url.len() > 8
+    let Some(rest) = url.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("https://")) else {
+        return false;
+    };
+    let authority = url[rest.len()..].split(['/', '?', '#']).next().unwrap_or_default();
+    // An IPv6 literal keeps its colons inside the brackets.
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((host, tail)) => (host, tail.strip_prefix(':')),
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    !host.is_empty()
+        && !authority.contains('@')
+        && !url.contains(char::is_whitespace)
+        && port.is_none_or(|port| port.parse::<u16>().is_ok())
 }
 
 /// The id of `url`'s slide resource, added on first use.
@@ -1536,12 +1555,14 @@ fn check_manifest(manifest: &Value) -> Result<(), String> {
             missing.join(", ")
         ));
     }
-    let resources = manifest["resources"].as_array().into_iter().flatten();
-    if resources
-        .filter(|resource| resource["kind"] == "slide")
-        .any(|slide| !slide["url"].as_str().is_some_and(is_https_url))
-    {
+    let resources: Vec<&Value> = manifest["resources"].as_array().into_iter().flatten().collect();
+    let slides: Vec<&&Value> = resources.iter().filter(|resource| resource["kind"] == "slide").collect();
+    if slides.iter().any(|slide| !slide["url"].as_str().is_some_and(is_https_url)) {
         return Err("This bundle links a slide by a URL other than https.".to_string());
+    }
+    let views = manifest["views"].as_array().map_or(1, Vec::len);
+    if !slides.is_empty() && (slides.len() > 1 || views > 1 || resources.len() > 1) {
+        return Err("This bundle mixes a slide with other views, which NeuroVue doesn't open.".to_string());
     }
     Ok(())
 }
@@ -5750,7 +5771,16 @@ mod tests {
             }))
         };
         assert!(slide("https://example.org/a.zarr").is_ok());
-        assert!(slide("file:///etc/passwd").is_err());
+        assert!(slide("https://[::1]:8443/a.zarr").is_ok());
+        for bad in ["file:///etc/passwd", "https:///a.zarr", "https://user@x.org/a", "https://x.org:99999/a"] {
+            assert!(slide(bad).is_err(), "{bad}");
+        }
+        let deck = json!({
+            "nvbundle": "2",
+            "resources": [{ "id": "slide1", "kind": "slide", "url": "https://x.org/a" }],
+            "views": [{}, {}],
+        });
+        assert!(check_manifest(&deck).is_err());
     }
 
     #[test]
@@ -5780,6 +5810,8 @@ mod tests {
         assert!(slide.get("url").is_none());
         let http = export_bundle(&handle, &out, &[], &[], &[view("http://a/b")], "t");
         assert!(http.is_err());
+        let deck = export_bundle(&handle, &out, &[], &[], &[view(url), view(url)], "t");
+        assert!(deck.is_err());
     }
 
     #[test]

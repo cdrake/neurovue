@@ -93,7 +93,7 @@ import {
   type ViewModeId,
 } from './components/NiivueStage'
 import { RenderShadingSection } from './components/RenderShadingSection'
-import { SlideStage } from './components/SlideStage'
+import { type SlideCapture, SlideStage } from './components/SlideStage'
 import { TerminalPanel } from './components/TerminalPanel'
 import { VolumeFilterPanel } from './components/VolumeFilterPanel'
 import { WelcomeScreen } from './components/WelcomeScreen'
@@ -133,6 +133,7 @@ import {
   sendDrawingToDevice,
   sendViewToDevice,
   shareViewViaAirDrop,
+  stageBundleBytes,
 } from './domain/bundle'
 import {
   type DeckStep,
@@ -196,7 +197,7 @@ import {
 import type { BatchTarget } from './domain/pipelineTargets'
 import { readMaskFile } from './domain/saveFile'
 import { DEFAULT_RENDER_SHADING, type RenderShading } from './domain/shading'
-import { type SlideFrame, slideName } from './domain/slides'
+import { openSlideUrl, type SlideFrame, slideName } from './domain/slides'
 import { pushCut, stackLevels } from './domain/subvolumeStack'
 import {
   loadRememberedUiMode,
@@ -402,7 +403,7 @@ export function App(): JSX.Element {
   // A saved slide view to open on; null fits the slide.
   const [slideFrame, setSlideFrame] = useState<SlideFrame | null>(null)
   // Set by SlideStage: the view on show, for Share and Export.
-  const slideFrameRef = useRef<(() => SlideFrame | null) | null>(null)
+  const slideCaptureRef = useRef<SlideCapture | null>(null)
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -1458,22 +1459,35 @@ export function App(): JSX.Element {
     url: string,
     to: 'file' | 'airdrop' | SendTarget,
   ): Promise<void> {
-    const frame = slideFrameRef.current?.()
-    if (!frame) {
+    const capture = slideCaptureRef.current
+    const frame = capture?.frame()
+    if (!capture || !frame) {
       setStatus('Wait for the slide to load before sharing it.', 'error')
       return
     }
     const setBusy = to === 'file' ? setIsExportingBundle : setIsSharingBundle
     const name = slideName(url)
-    const bundle = {
-      volumeIds: [],
-      parts: [],
-      views: [
-        { title: '', notes: '', pane: { app: { slide: { url, ...frame } } } },
-      ],
-    }
     setBusy(true)
     try {
+      // Without a picture the bundle still opens; Quick Look shows an icon.
+      const thumbnail = await capture
+        .thumbnail()
+        .then(async (png) =>
+          stageBundleBytes(new Uint8Array(await png.arrayBuffer())),
+        )
+        .catch(() => undefined)
+      const bundle = {
+        volumeIds: [],
+        parts: [],
+        views: [
+          {
+            title: '',
+            notes: '',
+            pane: { app: { slide: { url, ...frame } } },
+            thumbnail,
+          },
+        ],
+      }
       if (to === 'airdrop') {
         await shareViewViaAirDrop({ name, ...bundle })
         setStatus('AirDrop sheet opened for the slide view.', 'success')
@@ -2105,11 +2119,41 @@ export function App(): JSX.Element {
     // dataset, so it isn't kept in recents either.
     const slide = bundleSlide(bundle)
     if (slide) {
+      if (bundleVerifyFailures(bundle.verification).length > 0) {
+        setStatus('⚠ This slide bundle failed the integrity check.', 'error')
+        return false
+      }
+      // Opening it fetches the slide, so the person decides whether its host
+      // may see their address. Only a network send names who sent it.
+      const host = new URL(slide.url).host
+      const from = /[\\/]received[\\/][^\\/]+$/.test(path) && sendOffer.lastFrom
+      const consent = await ask(
+        `${from ? `${from} sent a view` : 'This bundle links a view'} of a slide hosted at ${host}. Opening it downloads the slide from ${host}, which can see your network address.`,
+        { title: 'Open a linked slide?', kind: 'warning', okLabel: 'Open' },
+      )
+      if (!consent) {
+        setStatus('Slide not opened: its host was not allowed.', 'error')
+        return false
+      }
+      // Reach the slide before closing what's open, so a dead link loses
+      // nothing. shortcut: SlideStage fetches the metadata again; pass the
+      // opened slide through if that second fetch ever matters.
+      setStatus(`Reaching ${host}…`)
+      try {
+        const probe = await openSlideUrl(slide.url, AbortSignal.timeout(30_000))
+        probe.dispose()
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        setStatus(`Couldn't reach the slide at ${host}: ${reason}`, 'error')
+        return false
+      }
       // Unconditionally: this may run from a stale closure (#115).
       await clearAll()
       setSlideFrame(slide.frame)
       setSlideUrl(slide.url)
-      setStatus(`Opening a slide from ${new URL(slide.url).host}.`, 'success')
+      setStatus(`Opening a slide from ${host}.`, 'success')
+      // A slide has no NiiVue viewer: release an agent waiting for one.
+      for (const resolve of viewerWaitersRef.current.splice(0)) resolve()
       return true
     }
 
@@ -2552,7 +2596,11 @@ export function App(): JSX.Element {
 
           {/* With AirDrop there are two ways to share, so group them under one
               menu; without it, export is the only one, so skip the menu. */}
-          {showWelcome && !slideUrl ? null : isAirdropAvailable ? (
+          {/* The web build has neither, so nothing to share with. */}
+          {(showWelcome && !slideUrl) ||
+          !(
+            isAirdropAvailable || isFileDialogsAvailable
+          ) ? null : isAirdropAvailable ? (
             <div className="nv-open-group" ref={shareMenuRef}>
               <button
                 className="nv-tool-button"
@@ -2807,7 +2855,7 @@ export function App(): JSX.Element {
           url={slideUrl}
           frame={slideFrame}
           onClose={() => setSlideUrl(null)}
-          frameRef={slideFrameRef}
+          captureRef={slideCaptureRef}
         />
       ) : showWelcome ? (
         <WelcomeScreen
