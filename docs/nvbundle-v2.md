@@ -54,7 +54,6 @@ views/<id>.json  one saved view: panes, layout, sync, controls
 data/            volumes and sidecars (opened as the dataset)
 drawings/        live drawings, each over a `base` volume
 meshes/          surfaces and tracts
-slides/<id>.zarr whole-slide images, OME-Zarr
 prov/            provenance.md's PROV-JSON + hash-chained log
 manifest.json
 ```
@@ -71,7 +70,7 @@ manifest.json
       "derivedFrom": [], "derivation": {}, "generatedBy": {} },
     { "id": "draw1", "kind": "drawing", "data": "drawings/draw1.nii", "base": "t1", "sha256": "…" },
     { "id": "lh", "kind": "mesh", "data": "meshes/lh.pial.gii", "sha256": "…" },
-    { "id": "wsi", "kind": "slide", "data": "slides/wsi.zarr", "sha256": "…" }
+    { "id": "slide1", "kind": "slide", "url": "https://…/wsi.ome.zarr" }  // linked, not carried
   ],
   "views": [                // ordered: the deck. v1 = one entry.
     { "id": "v1", "data": "views/v1.json", "sha256": "…", "title": "", "notes": "",
@@ -171,7 +170,14 @@ manifest.json
    mono links meshes and maps URLs to resource ids on save (mono PR).
 5. **Multiple viewers:** layout tree, sync groups, lazy mounting; compact-width presentation. The
    largest change: `NiivueStage` assumes one instance.
-6. **Slides:** OME-Zarr whole-slide resources and NVDocument `slidePlane` in panes.
+6. **Slides:** a slide view travels as a `slide` resource linked by https URL (OME-Zarr or
+   Deep Zoom), not carried: whole-slide stores run to gigabytes and are already served. Its
+   pane is `{ "app": { "slide": { "resource", "center", "extent" } } }`, in slide pixels, so it
+   reopens on the same region on any screen. Such a bundle requires `NV_slides`, so an older
+   reader refuses it. `slidePlane` (a slide placed in a 3D scene) is not used. A slide view
+   travels alone (one view, no volumes), and its URL must be https with a host. Opening one asks
+   first, naming the host (and the sender, for a network send), and reaches the slide before
+   closing what's open.
 7. **Interop (later):** RO-Crate export of the manifest + PROV.
 
 Decided: the `controls` hint applies on every open, not only in present mode. Deck steps are full

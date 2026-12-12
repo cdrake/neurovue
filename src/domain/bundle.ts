@@ -6,6 +6,7 @@ import type { BlockSettings } from './blocks'
 import { type ClipPlane, resolveRuntimeCapabilities } from './desktop'
 import { keepPickedFile } from './openedFiles'
 import type { RenderShading } from './shading'
+import type { SlideFrame } from './slides'
 
 // A NeuroVue bundle (`.nvb`) is a self-describing, transport-agnostic
 // hand-off of one or more volumes plus the views set up over them. See the Rust
@@ -109,15 +110,40 @@ export interface BundlePart {
 }
 
 /** What the export commands take for one step (Rust `BundleView`). */
-export interface BundleExportView {
+/** A microscopy slide's view. Exported with the slide's `url`; read back with
+ *  `resource`, the id of its linked (by URL, not carried) slide resource. */
+export interface SlidePane {
+  app: { slide: SlideFrame & { url?: string; resource?: string } }
+}
+
+export interface BundleExportView<Pane = BundlePane> {
   title: string
   notes: string
-  pane: BundlePane
+  pane: Pane
   thumbnail?: string
 }
 
 /** Hands a drawing's, mesh's or thumbnail's bytes to the host ahead of an
  *  export; the export then names them by the returned SHA-256. */
+/** Quick Look and the deck show a view's thumbnail at most this wide. */
+const THUMBNAIL_WIDTH = 512
+
+/**
+ * `image` scaled to a thumbnail PNG. Draws synchronously, so a WebGL or WebGPU
+ * canvas still holds the frame drawn in this task.
+ */
+export function thumbnailPng(
+  image: CanvasImageSource & { width: number; height: number },
+): Promise<Blob> {
+  const scale = Math.min(1, THUMBNAIL_WIDTH / image.width)
+  const thumb = new OffscreenCanvas(
+    Math.max(1, Math.round(image.width * scale)),
+    Math.max(1, Math.round(image.height * scale)),
+  )
+  thumb.getContext('2d')?.drawImage(image, 0, 0, thumb.width, thumb.height)
+  return thumb.convertToBlob({ type: 'image/png' })
+}
+
 export function stageBundleBytes(bytes: Uint8Array): Promise<string> {
   return invoke<string>('stage_bundle_part', bytes)
 }
@@ -311,7 +337,7 @@ export async function exportDatasetBundle(params: {
   defaultName: string
   volumeIds: string[]
   parts: BundlePart[]
-  views: BundleExportView[]
+  views: BundleExportView<BundlePane | SlidePane>[]
 }): Promise<ExportBundleResult | null> {
   if (!(await resolveRuntimeCapabilities()).fileDialogsAvailable) {
     return shareViewViaAirDrop({
@@ -348,7 +374,7 @@ export async function shareViewViaAirDrop(params: {
   name: string
   volumeIds: string[]
   parts: BundlePart[]
-  views: BundleExportView[]
+  views: BundleExportView<BundlePane | SlidePane>[]
 }): Promise<ExportBundleResult> {
   return invoke<ExportBundleResult>('share_view_via_airdrop', {
     volumeIds: params.volumeIds,
@@ -401,7 +427,7 @@ export async function sendViewToDevice(params: {
   name: string
   volumeIds: string[]
   parts: BundlePart[]
-  views: BundleExportView[]
+  views: BundleExportView<BundlePane | SlidePane>[]
   onOffered: (code: string) => void
 }): Promise<ExportBundleResult> {
   const onOffered = new Channel<string>()
@@ -503,12 +529,14 @@ export interface BundleVerifyEntry {
  */
 export interface BundleResource {
   id: string
-  kind: 'volume' | 'drawing' | 'mesh'
+  kind: 'volume' | 'drawing' | 'mesh' | 'slide'
   role?: string
   /** A drawing's volume. */
   base?: string
   label?: string
+  /** Absent for a slide, which is linked by `url`. */
   data: string
+  url?: string
   sha256?: string
 }
 
@@ -672,6 +700,26 @@ function fnv1a32Hex(value: string): string {
 export function focusedPane(view: BundleView | null): BundlePane | undefined {
   if (!view) return undefined
   return view.panes[view.focus ?? ''] ?? Object.values(view.panes)[0]
+}
+
+/** The slide a slide bundle's view shows: its URL, and the saved frame (null,
+ *  opening fitted, when it can't make a scale). Undefined for other bundles. */
+export function bundleSlide(
+  bundle: Pick<BundleReadResult, 'manifest' | 'view'>,
+): { url: string; frame: SlideFrame | null } | undefined {
+  // A slide pane stands in a view's panes in place of a BundlePane.
+  const slide = (focusedPane(bundle.view)?.app as Partial<SlidePane['app']>)
+    ?.slide
+  const url = bundle.manifest.resources.find(
+    (resource) => resource.kind === 'slide' && resource.id === slide?.resource,
+  )?.url
+  if (!slide || !url) return undefined
+  const { center, extent } = slide
+  const pair = (value: unknown): value is [number, number] =>
+    Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)
+  const usable =
+    pair(center) && pair(extent) && extent.every((side) => side > 0)
+  return { url, frame: usable ? { center, extent } : null }
 }
 
 /** Count the files in a verification list that failed the integrity check. */
