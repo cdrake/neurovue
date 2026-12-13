@@ -1196,7 +1196,9 @@ export function App(): JSX.Element {
   // Compose the current view for a deck step or an export. Volume order is
   // base → overlays → atlas, which the importer replays.
   function composeCurrentView(base: DesktopItem): BundlePane {
-    const crosshairMm = locationReadout?.mm
+    // The viewer, not the readout: a layer change clears the readout while the
+    // crosshair stays put.
+    const crosshairMm = stageViewer?.getCrosshairPos?.() ?? locationReadout?.mm
     const snapshot = stageSnapshotRef.current?.()
     return buildBundlePane({
       document: snapshot?.document ?? null,
@@ -3269,6 +3271,24 @@ export function App(): JSX.Element {
                       <Columns2 size={16} />
                     </button>
                   ) : null}
+                  {paneLayout && layoutTier === 'compact'
+                    ? (() => {
+                        const { order, focus } = paneLayout
+                        const index = order.indexOf(focus)
+                        const next = order[(index + 1) % order.length]
+                        return (
+                          <button
+                            aria-label={`Viewer ${index + 1} of ${order.length}; show the next`}
+                            className="nv-pane-icon-button nv-pane-cycle"
+                            onClick={() => void focusPane(next)}
+                            title="Next viewer"
+                            type="button"
+                          >
+                            {index + 1}/{order.length}
+                          </button>
+                        )
+                      })()
+                    : null}
                   {paneLayout ? (
                     <button
                       aria-label="Close this viewer"
@@ -3303,20 +3323,6 @@ export function App(): JSX.Element {
                     )}
                   </button>
                 </div>
-                {paneLayout && layoutTier === 'compact' ? (
-                  <nav aria-label="Viewers" className="nv-pane-switcher">
-                    {paneLayout.order.map((id, index) => (
-                      <button
-                        aria-pressed={id === paneLayout.focus}
-                        key={id}
-                        onClick={() => void focusPane(id)}
-                        type="button"
-                      >
-                        Viewer {index + 1}
-                      </button>
-                    ))}
-                  </nav>
-                ) : null}
                 {isPresenting ? (
                   <PresentBar
                     current={deckStep}

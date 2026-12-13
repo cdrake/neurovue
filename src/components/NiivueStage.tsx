@@ -373,6 +373,7 @@ export interface NiiVueLike {
   // Move the crosshair to an absolute RAS+ world position (mm). Fires
   // locationChange, so the readout updates like a click.
   setCrosshairPos?(pos: [number, number, number]): void
+  getCrosshairPos?(): [number, number, number]
   // Re-emits locationChange for the current crosshair.
   createOnLocationChange?(): void
   // Slice layout: SLICE_TYPE.{AXIAL:0, CORONAL:1, SAGITTAL:2, MULTIPLANAR:3, RENDER:4}.
