@@ -14,6 +14,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleDot,
+  Columns2,
   Copy,
   Crosshair,
   Database,
@@ -85,6 +86,7 @@ import { NiimathOperationsPanel } from './components/NiimathOperationsPanel'
 import {
   DEFAULT_VIEW_MODE,
   loadRememberedViewMode,
+  type NiiVueLike,
   type NiivueRenderLayer,
   NiivueStage,
   type ResolvedWindow,
@@ -92,6 +94,7 @@ import {
   type StageViewTarget,
   type ViewModeId,
 } from './components/NiivueStage'
+import { PaneViewer } from './components/PaneViewer'
 import { RenderShadingSection } from './components/RenderShadingSection'
 import { type SlideCapture, SlideStage } from './components/SlideStage'
 import { TerminalPanel } from './components/TerminalPanel'
@@ -137,8 +140,12 @@ import {
 } from './domain/bundle'
 import {
   type DeckStep,
+  followView,
   gzip,
+  MAX_PANES,
   once,
+  type PaneLayout,
+  paneOrder,
   remapBundleView,
   stageDeck,
 } from './domain/deck'
@@ -557,6 +564,12 @@ export function App(): JSX.Element {
     steps: DeckStep[]
   }>({ root: null, steps: [] })
   const [deckStep, setDeckStep] = useState(-1)
+  // Viewers side by side; like the deck, they belong to the dataset they were made on.
+  const [panes, setPanes] = useState<{
+    root: string | null
+    layout: PaneLayout | null
+  }>({ root: null, layout: null })
+  const paneBusyRef = useRef(false)
   const [isPresenting, setIsPresenting] = useState(false)
   // Block (volume-chunk explode) settings, applied across every loaded layer and
   // persisted into the bundle/session.
@@ -817,86 +830,19 @@ export function App(): JSX.Element {
 
   const { metadata, metadataStatus, metadataFailed, retryMetadata } =
     useVolumeMetadata(selected)
-  const renderLayers = useMemo<NiivueRenderLayer[]>(() => {
-    if (!selected || selected.id === removedBaseId) return []
-
-    const layers: NiivueRenderLayer[] = [
-      {
-        item: selected,
-        kind: 'base',
-        isAtlas: atlasId === selected.id,
-        ...resolveColormap(
-          atlasId === selected.id
-            ? layerColormapForItem(
-                selected,
-                layerSettings,
-                DEFAULT_ATLAS_COLORMAP,
-              )
-            : layerColormapForItem(
-                selected,
-                layerSettings,
-                DEFAULT_BASE_COLORMAP,
-              ),
-        ),
-        ...windowForItem(selected.id, layerSettings),
-        // The base is always fully opaque (its row has no opacity slider); only
-        // its `hidden` flag applies. Reading a stored opacity here would leak a
-        // value left over from when this volume was an overlay/atlas.
-        opacity: layerSettings[selected.id]?.hidden ? 0 : 1,
-      },
-    ]
-
-    let overlayIndex = 0
-    for (const item of items) {
-      if (
-        !overlayIds.has(item.id) ||
-        item.id === selected.id ||
-        item.id === atlasId
-      )
-        continue
-      layers.push({
-        item,
-        kind: 'overlay',
-        ...resolveColormap(
-          layerColormapForItem(
-            item,
+  const renderLayers = useMemo<NiivueRenderLayer[]>(
+    () =>
+      !selected || selected.id === removedBaseId
+        ? []
+        : buildRenderLayers(
+            selected,
+            items,
+            overlayIds,
+            atlasId,
             layerSettings,
-            overlayColormapForIndex(overlayIndex),
           ),
-        ),
-        ...windowForItem(item.id, layerSettings),
-        opacity: renderOpacityForItem(
-          item.id,
-          layerSettings,
-          DEFAULT_OVERLAY_OPACITY,
-        ),
-      })
-      overlayIndex += 1
-    }
-
-    const atlasItem = atlasId
-      ? (items.find((item) => item.id === atlasId) ?? null)
-      : null
-    if (atlasItem && atlasItem.id !== selected.id) {
-      layers.push({
-        item: atlasItem,
-        kind: 'overlay',
-        isAtlas: true,
-        colormap: layerColormapForItem(
-          atlasItem,
-          layerSettings,
-          DEFAULT_ATLAS_COLORMAP,
-        ),
-        opacity: renderOpacityForItem(
-          atlasItem.id,
-          layerSettings,
-          DEFAULT_ATLAS_OPACITY,
-        ),
-      })
-    }
-
-    return layers
-  }, [atlasId, items, layerSettings, overlayIds, removedBaseId, selected])
+    [atlasId, items, layerSettings, overlayIds, removedBaseId, selected],
+  )
 
   // A new dataset, or the same one reopened, shows its base again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: items is the trigger.
@@ -1260,7 +1206,9 @@ export function App(): JSX.Element {
   // Compose the current view for a deck step or an export. Volume order is
   // base → overlays → atlas, which the importer replays.
   function composeCurrentView(base: DesktopItem): BundlePane {
-    const crosshairMm = locationReadout?.mm
+    // The viewer, not the readout: a layer change clears the readout while the
+    // crosshair stays put.
+    const crosshairMm = stageViewer?.getCrosshairPos?.() ?? locationReadout?.mm
     const snapshot = stageSnapshotRef.current?.()
     return buildBundlePane({
       document: snapshot?.document ?? null,
@@ -1293,31 +1241,201 @@ export function App(): JSX.Element {
   // What's on screen as a deck step. The drawing, meshes and picture are
   // taken now, since the screen moves on.
   async function captureStep(base: DesktopItem): Promise<DeckStep> {
+    const [step, png] = await Promise.all([
+      capturePane(base),
+      stageSnapshotRef.current?.()?.thumbnail(),
+    ])
+    return { ...step, thumbnail: png ? URL.createObjectURL(png) : null }
+  }
+
+  // The view without its picture: what a pane held off the stage keeps.
+  async function capturePane(base: DesktopItem): Promise<DeckStep> {
     const snapshot = stageSnapshotRef.current?.()
     const view = composeCurrentView(base)
-    const [drawing, png] = await Promise.all([
-      snapshot?.drawing?.(),
-      snapshot?.thumbnail(),
-    ])
-    const gzipped = drawing ? await gzip(drawing) : null
+    const drawing = await snapshot?.drawing?.()
     const captured = meshes.map((mesh) => ({ ...mesh }))
     return {
       key: crypto.randomUUID(),
       title: '',
       notes: '',
       view,
-      thumbnail: png ? URL.createObjectURL(png) : null,
-      drawing: async () => gzipped,
+      thumbnail: null,
+      drawing: once(async () => (drawing ? gzip(drawing) : null)),
       meshes: async () => captured,
     }
   }
 
   const deckSteps = deck.root === datasetRoot ? deck.steps : []
+  const paneLayout = panes.root === datasetRoot ? panes.layout : null
+
+  // The panes beside `step`, following its crosshair and camera as the synced viewers did.
+  function withPanes(step: DeckStep): DeckStep {
+    if (!paneLayout) return step
+    const others = Object.fromEntries(
+      Object.entries(paneLayout.others).map(([id, other]) => [
+        id,
+        followView(other, step.view),
+      ]),
+    )
+    return { ...step, layout: { ...paneLayout, others } }
+  }
+
+  // Puts a held pane on the stage, and waits for the stage to load it when its
+  // layers differ, so the next capture doesn't read a half-loaded viewer.
+  async function showPane(id: string, step: DeckStep): Promise<void> {
+    const loaded = new Set(items.map((item) => item.id))
+    const apply = () => applyPane(step, loaded)
+    const next = paneViews.find((pane) => pane.id === id)
+    if (next && layersKey(next.layers) !== layersKey(renderLayers)) {
+      await untilNextViewer(apply)
+    } else {
+      await apply()
+    }
+  }
+
+  // Runs one pane change at a time: each captures the stage before it moves on.
+  async function changePanes(change: () => Promise<void>): Promise<void> {
+    if (paneBusyRef.current) return
+    paneBusyRef.current = true
+    try {
+      await change()
+    } finally {
+      paneBusyRef.current = false
+    }
+  }
+
+  // A second viewer starts as a copy of this one, beside it.
+  function splitPane(): Promise<void> {
+    return changePanes(async () => {
+      if (!selected) return
+      const layout = paneLayout ?? { order: ['a'], focus: 'a', others: {} }
+      if (layout.order.length >= MAX_PANES) return
+      const id = 'abcd'
+        .split('')
+        .find((candidate) => !layout.order.includes(candidate))
+      if (!id) return
+      const held = await capturePane(selected)
+      const order = [...layout.order]
+      order.splice(order.indexOf(layout.focus) + 1, 0, id)
+      setPanes({
+        root: datasetRoot ?? null,
+        layout: {
+          order,
+          focus: id,
+          others: { ...layout.others, [layout.focus]: held },
+        },
+      })
+    })
+  }
+
+  function focusPane(id: string): Promise<void> {
+    return changePanes(async () => {
+      const layout = paneLayout
+      const target = layout?.others[id]
+      if (!layout || !target || !selected) return
+      const held = await capturePane(selected)
+      const { [id]: _shown, ...others } = layout.others
+      setPanes({
+        root: datasetRoot ?? null,
+        layout: {
+          ...layout,
+          focus: id,
+          others: { ...others, [layout.focus]: held },
+        },
+      })
+      await showPane(id, followView(target, held.view))
+    })
+  }
+
+  // Closes the stage's viewer; its neighbour takes the stage.
+  function closePane(): Promise<void> {
+    return changePanes(async () => {
+      const layout = paneLayout
+      if (!layout || !selected) return
+      const drawing = await stageSnapshotRef.current?.()?.drawing?.()
+      if (
+        drawing &&
+        !(await ask('Close this viewer? Its drawing is discarded.', {
+          title: 'Close viewer',
+          kind: 'warning',
+          okLabel: 'Close',
+        }))
+      )
+        return
+      const order = layout.order.filter((id) => id !== layout.focus)
+      const focus =
+        order[Math.min(layout.order.indexOf(layout.focus), order.length - 1)]
+      const { [focus]: target, ...others } = layout.others
+      setPanes({
+        root: datasetRoot ?? null,
+        layout: order.length > 1 ? { order, focus, others } : null,
+      })
+      if (target)
+        await showPane(focus, followView(target, composeCurrentView(selected)))
+    })
+  }
+
+  // What each unfocused pane draws, from the view it held when focus left it.
+  const paneViews = useMemo(() => {
+    if (!paneLayout) return []
+    const loaded = new Set(items.map((item) => item.id))
+    return paneLayout.order.flatMap((id, order) => {
+      const step = paneLayout.others[id]
+      if (!step) return []
+      const applied = applyBundleView(step.view, (recorded) =>
+        loaded.has(recorded) ? recorded : undefined,
+      )
+      const base = items.find((item) => item.id === applied.baseId)
+      if (!base) return []
+      const layers = buildRenderLayers(
+        base,
+        items,
+        applied.overlayIds,
+        applied.atlasId,
+        applied.layerSettings,
+      )
+      return [
+        {
+          id,
+          order,
+          step,
+          base,
+          layers,
+          camera: applied.camera,
+          crosshairMm: applied.crosshairPos,
+        },
+      ]
+    })
+  }, [paneLayout, items])
+
+  const setPaneViewer = useCallback((id: string, nv: NiiVueLike | null) => {
+    setPaneViewers((current) => {
+      const { [id]: _gone, ...rest } = current
+      return nv ? { ...rest, [id]: nv } : rest
+    })
+  }, [])
+
+  // The unfocused panes' viewers, for sync with the stage.
+  const [paneViewers, setPaneViewers] = useState<Record<string, NiiVueLike>>({})
+  const [stageViewer, setStageViewer] = useState<NiiVueLike | null>(null)
+  useEffect(() => {
+    const others = Object.values(paneViewers)
+    if (!stageViewer || others.length === 0) return
+    // Pane canvases take no input, so only the stage moves. The crosshair goes
+    // in mm, so panes showing other volumes still point at the same place.
+    stageViewer.broadcastTo?.(others, {
+      crosshair: true,
+      '2d': true,
+      '3d': true,
+    })
+    return () => stageViewer.broadcastTo?.()
+  }, [paneViewers, stageViewer])
 
   // The deck, or else what's on screen, handed to the host for an export.
   // `wholeDataset` carries every volume, not only the ones the views show.
   async function stageExport(base: DesktopItem, wholeDataset = false) {
-    const live = deckSteps.length > 0 ? null : await captureStep(base)
+    const live =
+      deckSteps.length > 0 ? null : withPanes(await captureStep(base))
     try {
       const staged = await stageDeck(live ? [live] : deckSteps)
       const loaded = items.map((item) => item.id)
@@ -1334,7 +1452,7 @@ export function App(): JSX.Element {
 
   async function addDeckStep(): Promise<void> {
     if (!selected) return
-    const step = await captureStep(selected)
+    const step = withPanes(await captureStep(selected))
     const at = Math.min(deckStep + 1, deckSteps.length)
     setDeck({
       root: datasetRoot ?? null,
@@ -1387,6 +1505,16 @@ export function App(): JSX.Element {
   }
 
   async function showStep(
+    step: DeckStep,
+    loadedIds: ReadonlySet<string>,
+    root = datasetRoot ?? null,
+  ): Promise<void> {
+    setPanes({ root, layout: step.layout ?? null })
+    await applyPane(step, loadedIds)
+  }
+
+  // Puts one pane's view on the stage.
+  async function applyPane(
     step: DeckStep,
     loadedIds: ReadonlySet<string>,
   ): Promise<void> {
@@ -1689,6 +1817,7 @@ export function App(): JSX.Element {
   )
   const handleViewer = useCallback((nv: unknown) => {
     viewerRef.current = nv
+    setStageViewer((nv as NiiVueLike | null) ?? null)
     // The registry is NiiVue-wide, so the first viewer's list is the list.
     if (nv)
       setBuiltinColormaps((current) =>
@@ -2210,56 +2339,84 @@ export function App(): JSX.Element {
     const meshResources = bundle.manifest.resources.filter(
       (resource) => resource.kind === 'mesh',
     )
-    // Each step reads its drawing and meshes when first shown.
+    // Each pane reads its drawing and meshes when first shown.
+    const paneStep = (recorded: BundlePane): DeckStep => {
+      const drawing = bundle.manifest.resources.find(
+        (resource) =>
+          resource.kind === 'drawing' && resource.id === recorded.app.drawing,
+      )
+      return {
+        key: crypto.randomUUID(),
+        title: '',
+        notes: '',
+        thumbnail: null,
+        view: remapBundleView(recorded, idFor),
+        drawing: once(async () =>
+          drawing ? readMaskFile(`${bundle.bundlePath}/${drawing.data}`) : null,
+        ),
+        meshes: once(() =>
+          readBundleMeshes(
+            bundle.bundlePath,
+            meshResources,
+            (recorded.document.meshes ?? []).flatMap((mesh) =>
+              mesh.url
+                ? [
+                    {
+                      id: mesh.url,
+                      color: [
+                        mesh.color?.[0] ?? 1,
+                        mesh.color?.[1] ?? 1,
+                        mesh.color?.[2] ?? 1,
+                      ] as [number, number, number],
+                      opacity: mesh.opacity ?? 1,
+                      visible: mesh.visible !== false,
+                    },
+                  ]
+                : [],
+            ),
+          ),
+        ),
+      }
+    }
     const steps = (
       bundle.views ?? [
         { id: '', title: '', notes: '', thumbnail: null, view: bundle.view },
       ]
     ).flatMap((read): DeckStep[] => {
       const recorded = focusedPane(read.view)
-      if (!recorded) return []
-      const drawing = bundle.manifest.resources.find(
-        (resource) =>
-          resource.kind === 'drawing' && resource.id === recorded.app.drawing,
+      if (!read.view || !recorded) return []
+      const step = {
+        ...paneStep(recorded),
+        title: read.title ?? '',
+        notes: read.notes ?? '',
+        thumbnail: read.thumbnail,
+      }
+      const view = read.view
+      const focus = Object.keys(view.panes).find(
+        (id) => view.panes[id] === recorded,
+      )
+      if (!focus) return [step]
+      // The focused pane and those beside it, MAX_PANES in all.
+      const beside = paneOrder(view)
+        .filter((id) => id !== focus)
+        .slice(0, MAX_PANES - 1)
+      const order = paneOrder(view).filter(
+        (id) => id === focus || beside.includes(id),
+      )
+      if (order.length < 2) return [step]
+      const others = Object.fromEntries(
+        order
+          .filter((id) => id !== focus)
+          .map((id) => [id, paneStep(view.panes[id])]),
       )
       return [
         {
-          key: crypto.randomUUID(),
-          title: read.title ?? '',
-          notes: read.notes ?? '',
-          thumbnail: read.thumbnail,
-          view: remapBundleView(recorded, idFor),
-          drawing: once(async () =>
-            drawing
-              ? readMaskFile(`${bundle.bundlePath}/${drawing.data}`)
-              : null,
-          ),
-          meshes: once(() =>
-            readBundleMeshes(
-              bundle.bundlePath,
-              meshResources,
-              (recorded.document.meshes ?? []).flatMap((mesh) =>
-                mesh.url
-                  ? [
-                      {
-                        id: mesh.url,
-                        color: [
-                          mesh.color?.[0] ?? 1,
-                          mesh.color?.[1] ?? 1,
-                          mesh.color?.[2] ?? 1,
-                        ] as [number, number, number],
-                        opacity: mesh.opacity ?? 1,
-                        visible: mesh.visible !== false,
-                      },
-                    ]
-                  : [],
-              ),
-            ),
-          ),
+          ...step,
+          layout: { order, focus, others },
         },
       ]
     })
-    if (steps[0]) await showStep(steps[0], loadedIds)
+    if (steps[0]) await showStep(steps[0], loadedIds, bundle.dataDir)
     // One view is just what's on screen; more are a deck.
     setDeck({ root: bundle.dataDir, steps: steps.length > 1 ? steps : [] })
     setDeckStep(steps.length > 1 ? 0 : -1)
@@ -3112,26 +3269,70 @@ export function App(): JSX.Element {
                         : '3D'}
                   </em>
                 </div>
-                <button
-                  aria-label={
-                    isRenderMaximized
-                      ? 'Exit full screen'
-                      : 'View NiiVue full screen'
-                  }
-                  aria-pressed={isRenderMaximized}
-                  className="nv-pane-icon-button nv-render-maximize"
-                  onClick={() => setIsRenderMaximized((value) => !value)}
-                  title={
-                    isRenderMaximized ? 'Exit full screen (Esc)' : 'Full screen'
-                  }
-                  type="button"
-                >
-                  {isRenderMaximized ? (
-                    <Minimize2 size={16} />
-                  ) : (
-                    <Maximize2 size={16} />
-                  )}
-                </button>
+                <div className="nv-stage-actions">
+                  {selected && (paneLayout?.order.length ?? 1) < MAX_PANES ? (
+                    <button
+                      aria-label="Add a viewer beside this one"
+                      className="nv-pane-icon-button"
+                      onClick={() => void splitPane()}
+                      title="Split viewer"
+                      type="button"
+                    >
+                      <Columns2 size={16} />
+                    </button>
+                  ) : null}
+                  {paneLayout && layoutTier === 'compact'
+                    ? (() => {
+                        const { order, focus } = paneLayout
+                        const index = order.indexOf(focus)
+                        const next = order[(index + 1) % order.length]
+                        return (
+                          <button
+                            aria-label={`Viewer ${index + 1} of ${order.length}; show the next`}
+                            className="nv-pane-icon-button nv-pane-cycle"
+                            onClick={() => void focusPane(next)}
+                            title="Next viewer"
+                            type="button"
+                          >
+                            {index + 1}/{order.length}
+                          </button>
+                        )
+                      })()
+                    : null}
+                  {paneLayout ? (
+                    <button
+                      aria-label="Close this viewer"
+                      className="nv-pane-icon-button"
+                      onClick={() => void closePane()}
+                      title="Close viewer"
+                      type="button"
+                    >
+                      <X size={16} />
+                    </button>
+                  ) : null}
+                  <button
+                    aria-label={
+                      isRenderMaximized
+                        ? 'Exit full screen'
+                        : 'View NiiVue full screen'
+                    }
+                    aria-pressed={isRenderMaximized}
+                    className="nv-pane-icon-button nv-render-maximize"
+                    onClick={() => setIsRenderMaximized((value) => !value)}
+                    title={
+                      isRenderMaximized
+                        ? 'Exit full screen (Esc)'
+                        : 'Full screen'
+                    }
+                    type="button"
+                  >
+                    {isRenderMaximized ? (
+                      <Minimize2 size={16} />
+                    ) : (
+                      <Maximize2 size={16} />
+                    )}
+                  </button>
+                </div>
                 {isPresenting ? (
                   <PresentBar
                     current={deckStep}
@@ -3153,42 +3354,75 @@ export function App(): JSX.Element {
                     onZoom={() => setRenderWheelMode('zoom')}
                   />
                 ) : null}
-                <NiivueStage
-                  activeClipPlaneId={activeClipPlaneId}
-                  backend={backend}
-                  blocks={blocks}
-                  clipPlanes={clipPlanes}
-                  crosshairTarget={crosshairTarget}
-                  viewTarget={viewTarget}
-                  snapshotRef={stageSnapshotRef}
-                  isActive={mouseContext === 'niivue'}
-                  isPresenting={isPresenting}
-                  item={selected}
-                  layers={renderLayers}
-                  meshes={meshes}
-                  onClipPlaneDepthChange={changeClipPlaneDepth}
-                  onClipPlaneActivate={bindActiveClipPlane}
-                  onClipPlaneCycle={cycleClipPlanes}
-                  onLayerExtents={handleLayerExtents}
-                  onLocationChange={setLocationReadout}
-                  onResolvedWindows={handleResolvedWindows}
-                  onViewModeChange={setViewMode}
-                  onRenderStatus={setRenderStatus}
-                  onViewer={handleViewer}
-                  onBlockSelect={setBlockSelection}
-                  onBlockView={(selection) => void viewSelectedBlock(selection)}
-                  subvolumeLevels={stackLevelList}
-                  onSubvolumeLevel={showStackLevel}
-                  onSendDrawing={
-                    drawingBase
-                      ? (drawing) => void handleSendDrawing(drawing)
-                      : undefined
-                  }
-                  renderWheelMode={renderWheelMode}
-                  shading={shading}
-                  onShadingChange={setShading}
-                  viewMode={viewMode}
-                />
+                <div className="nv-viewers">
+                  <div
+                    className={`nv-viewer ${paneLayout ? 'is-focused' : ''}`}
+                    style={{
+                      order: paneLayout?.order.indexOf(paneLayout.focus) ?? 0,
+                    }}
+                  >
+                    <NiivueStage
+                      activeClipPlaneId={activeClipPlaneId}
+                      backend={backend}
+                      blocks={blocks}
+                      clipPlanes={clipPlanes}
+                      crosshairTarget={crosshairTarget}
+                      viewTarget={viewTarget}
+                      snapshotRef={stageSnapshotRef}
+                      isActive={mouseContext === 'niivue'}
+                      isPresenting={isPresenting}
+                      item={selected}
+                      layers={renderLayers}
+                      meshes={meshes}
+                      onClipPlaneDepthChange={changeClipPlaneDepth}
+                      onClipPlaneActivate={bindActiveClipPlane}
+                      onClipPlaneCycle={cycleClipPlanes}
+                      onLayerExtents={handleLayerExtents}
+                      onLocationChange={setLocationReadout}
+                      onResolvedWindows={handleResolvedWindows}
+                      onViewModeChange={setViewMode}
+                      onRenderStatus={setRenderStatus}
+                      onViewer={handleViewer}
+                      onBlockSelect={setBlockSelection}
+                      onBlockView={(selection) =>
+                        void viewSelectedBlock(selection)
+                      }
+                      subvolumeLevels={stackLevelList}
+                      onSubvolumeLevel={showStackLevel}
+                      onSendDrawing={
+                        drawingBase
+                          ? (drawing) => void handleSendDrawing(drawing)
+                          : undefined
+                      }
+                      renderWheelMode={renderWheelMode}
+                      shading={shading}
+                      onShadingChange={setShading}
+                      viewMode={viewMode}
+                    />
+                  </div>
+                  {/* A phone shows one viewer at a time; the switcher brings the others. */}
+                  {layoutTier === 'compact'
+                    ? null
+                    : paneViews.map((pane) => (
+                        <div
+                          className="nv-viewer"
+                          key={pane.step.key}
+                          style={{ order: pane.order }}
+                        >
+                          <PaneViewer
+                            backend={backend}
+                            camera={pane.camera}
+                            coarse={isAppleMobile()}
+                            crosshairMm={pane.crosshairMm}
+                            label={`Viewer ${pane.order + 1}: ${pane.base.label}`}
+                            layers={pane.layers}
+                            onFocus={() => void focusPane(pane.id)}
+                            onViewer={(nv) => setPaneViewer(pane.id, nv)}
+                            viewMode={pane.step.view.app.viewMode}
+                          />
+                        </div>
+                      ))}
+                </div>
               </section>
             </section>
 
@@ -5401,6 +5635,99 @@ function compareAtlasCandidates(left: DesktopItem, right: DesktopItem): number {
     atlasCandidateScore(right) - atlasCandidateScore(left) ||
     left.label.localeCompare(right.label)
   )
+}
+
+// Which volumes a viewer loads, in order; a change makes the stage a new viewer.
+function layersKey(layers: NiivueRenderLayer[]): string {
+  return layers
+    .map((layer) => `${layer.kind}:${layer.isAtlas ? 1 : 0}:${layer.item.id}`)
+    .join('|')
+}
+
+// What the stage draws: base, then overlays, then the atlas.
+function buildRenderLayers(
+  selected: DesktopItem,
+  items: DesktopItem[],
+  overlayIds: ReadonlySet<string>,
+  atlasId: string | null,
+  layerSettings: Record<string, LayerSettings>,
+): NiivueRenderLayer[] {
+  const layers: NiivueRenderLayer[] = [
+    {
+      item: selected,
+      kind: 'base',
+      isAtlas: atlasId === selected.id,
+      ...resolveColormap(
+        atlasId === selected.id
+          ? layerColormapForItem(
+              selected,
+              layerSettings,
+              DEFAULT_ATLAS_COLORMAP,
+            )
+          : layerColormapForItem(
+              selected,
+              layerSettings,
+              DEFAULT_BASE_COLORMAP,
+            ),
+      ),
+      ...windowForItem(selected.id, layerSettings),
+      // The base is always fully opaque (its row has no opacity slider); only
+      // its `hidden` flag applies. Reading a stored opacity here would leak a
+      // value left over from when this volume was an overlay/atlas.
+      opacity: layerSettings[selected.id]?.hidden ? 0 : 1,
+    },
+  ]
+
+  let overlayIndex = 0
+  for (const item of items) {
+    if (
+      !overlayIds.has(item.id) ||
+      item.id === selected.id ||
+      item.id === atlasId
+    )
+      continue
+    layers.push({
+      item,
+      kind: 'overlay',
+      ...resolveColormap(
+        layerColormapForItem(
+          item,
+          layerSettings,
+          overlayColormapForIndex(overlayIndex),
+        ),
+      ),
+      ...windowForItem(item.id, layerSettings),
+      opacity: renderOpacityForItem(
+        item.id,
+        layerSettings,
+        DEFAULT_OVERLAY_OPACITY,
+      ),
+    })
+    overlayIndex += 1
+  }
+
+  const atlasItem = atlasId
+    ? (items.find((item) => item.id === atlasId) ?? null)
+    : null
+  if (atlasItem && atlasItem.id !== selected.id) {
+    layers.push({
+      item: atlasItem,
+      kind: 'overlay',
+      isAtlas: true,
+      colormap: layerColormapForItem(
+        atlasItem,
+        layerSettings,
+        DEFAULT_ATLAS_COLORMAP,
+      ),
+      opacity: renderOpacityForItem(
+        atlasItem.id,
+        layerSettings,
+        DEFAULT_ATLAS_OPACITY,
+      ),
+    })
+  }
+
+  return layers
 }
 
 function layerColormapForItem(

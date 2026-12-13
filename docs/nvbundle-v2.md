@@ -1,6 +1,6 @@
 # nvbundle v2: documents that save everything
 
-Status: PRs 1-4 (container, round trip, deck, NVDocument panes) implemented; the rest is proposal. Extends `.nvb` v1 (`src/domain/bundle.ts`, `export_bundle`/`read_bundle` in
+Status: PRs 1-6 (container, round trip, deck, NVDocument panes, multiple viewers, slides) implemented; interop is proposal. Extends `.nvb` v1 (`src/domain/bundle.ts`, `export_bundle`/`read_bundle` in
 `src-tauri/src/volumetric_server.rs`) and the `nvbundle: "2"` already planned in
 [provenance.md](provenance.md). No new format.
 
@@ -168,8 +168,13 @@ manifest.json
    touch and keyboard); Quick Look uses `thumbs/`.
 4. **Panes in NVDocument:** switch `document` to mono NVDocument JSON with linkData once
    mono links meshes and maps URLs to resource ids on save (mono PR).
-5. **Multiple viewers:** layout tree, sync groups, lazy mounting; compact-width presentation. The
-   largest change: `NiivueStage` assumes one instance.
+5. **Multiple viewers:** Split puts a second viewer beside the stage, up to four. The focused pane
+   is the full stage; the others are light viewers (`PaneViewer`: volumes, colormaps, camera, no
+   drawing or tools) synced to it by `broadcastTo` (crosshair, 2D, 3D). Tapping one swaps it onto
+   the stage. Saved as one row (stacked in portrait) with every pane in each sync group; a pane's
+   parts are `v<step>_<pane>_drawing` and `v<step>_<pane>_<mesh>`. A compact width mounts only
+   the focused pane, with a switcher for the rest; phones and tablets load unfocused panes one
+   level coarser. An older reader opens the focused pane only.
 6. **Slides:** a slide view travels as a `slide` resource linked by https URL (OME-Zarr or
    Deep Zoom), not carried: whole-slide stores run to gigabytes and are already served. Its
    pane is `{ "app": { "slide": { "resource", "center", "extent" } } }`, in slide pixels, so it

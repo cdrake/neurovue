@@ -295,7 +295,7 @@ type ChunkVolumeGridFn = (
   haloSize?: [number, number, number],
 ) => ChunkPlan
 
-interface NiiVueLike {
+export interface NiiVueLike {
   canvas?: HTMLCanvasElement
   // Client (CSS) coordinates to canvas pixels, or null outside the canvas.
   clientToCanvas?(clientX: number, clientY: number): [number, number] | null
@@ -373,6 +373,7 @@ interface NiiVueLike {
   // Move the crosshair to an absolute RAS+ world position (mm). Fires
   // locationChange, so the readout updates like a click.
   setCrosshairPos?(pos: [number, number, number]): void
+  getCrosshairPos?(): [number, number, number]
   // Re-emits locationChange for the current crosshair.
   createOnLocationChange?(): void
   // Slice layout: SLICE_TYPE.{AXIAL:0, CORONAL:1, SAGITTAL:2, MULTIPLANAR:3, RENDER:4}.
@@ -500,6 +501,8 @@ interface NiiVueLike {
   drawScene(): void
   resize?: () => void
   destroy?: () => void
+  // Shares crosshair and camera with other viewers; no targets stops it.
+  broadcastTo?(targets?: NiiVueLike[], options?: Record<string, boolean>): void
 }
 
 interface RenderVolumeLevel {
@@ -581,7 +584,7 @@ export type ViewModeId =
   | 'sagittal'
   | 'multiplanar'
   | 'render'
-const VIEW_MODES: Array<{
+export const VIEW_MODES: Array<{
   id: ViewModeId
   label: string
   shortLabel: string
@@ -2865,7 +2868,7 @@ async function syncMeshes(
   return ids
 }
 
-async function loadNiiVue(backend: Backend): Promise<LoadedNiiVue> {
+export async function loadNiiVue(backend: Backend): Promise<LoadedNiiVue> {
   if (backend === 'webgpu') {
     try {
       return toLoadedNiiVue(await import('@niivue/niivue/webgpu'))
@@ -3038,7 +3041,7 @@ function blockVolumeDims(
 //     label colormap, and clamping to a robust intensity range would drop the
 //     label indices outside 2nd–98th percentile (parcels vanish / miscolor).
 // Returns no keys when the volume's stats aren't available yet (still loading).
-function windowOptionForLayer(
+export function windowOptionForLayer(
   layer: NiivueRenderLayer,
   volume: { robustMin?: number; robustMax?: number } | undefined,
 ): { calMin?: number; calMax?: number } {
@@ -3438,7 +3441,7 @@ function layerStackLabel(layers: NiivueRenderLayer[]): string {
     : primary
 }
 
-function renderVolumeLevels(item: DesktopItem): RenderVolumeLevel[] {
+export function renderVolumeLevels(item: DesktopItem): RenderVolumeLevel[] {
   const levels = item.levels
     .filter((level) => level.raw)
     .map((level) => ({

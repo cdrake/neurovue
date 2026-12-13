@@ -119,8 +119,16 @@ export interface SlidePane {
 export interface BundleExportView<Pane = BundlePane> {
   title: string
   notes: string
+  /** The focused pane. */
   pane: Pane
   thumbnail?: string
+  /** The other panes, when the view has more than one (Rust `PaneLayout`). */
+  layout?: {
+    focus: string
+    panes: Record<string, BundlePane>
+    layout: { type: 'row' | 'column'; weights: number[]; children: string[] }
+    sync: Array<{ kind: 'crosshair' | '2d' | '3d'; members: string[] }>
+  }
 }
 
 /** Hands a drawing's, mesh's or thumbnail's bytes to the host ahead of an
@@ -564,6 +572,9 @@ export interface BundleReadView {
 export interface BundleView {
   panes: Record<string, BundlePane>
   focus?: string
+  /** A tree of `{ type, weights, children }` whose leaves are pane ids. */
+  layout?: unknown
+  sync?: unknown
 }
 
 /** The volume a drawing was made on, as its bundle recorded it. */

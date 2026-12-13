@@ -976,9 +976,22 @@ pub struct BundleView {
     pub title: String,
     #[serde(default)]
     pub notes: String,
+    /// The focused pane.
     pub pane: Value,
     #[serde(default)]
     pub thumbnail: Option<String>,
+    /// The other panes, their layout and sync, when the view has more than one.
+    #[serde(default)]
+    pub layout: Option<PaneLayout>,
+}
+
+/// A view's other viewers (docs/nvbundle-v2.md); `panes` leaves out the focused one.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PaneLayout {
+    pub focus: String,
+    pub panes: serde_json::Map<String, Value>,
+    pub layout: Value,
+    pub sync: Value,
 }
 
 impl BundleView {
@@ -988,6 +1001,7 @@ impl BundleView {
             notes: String::new(),
             pane,
             thumbnail: None,
+            layout: None,
         }
     }
 }
@@ -1307,7 +1321,15 @@ fn write_bundle_zip(
                 slide.remove("url");
             }
         }
-        let text = serde_json::to_vec_pretty(&single_pane_view(pane))
+        let saved = match &view.layout {
+            Some(layout) => {
+                let mut panes = layout.panes.clone();
+                panes.insert(layout.focus.clone(), pane);
+                json!({ "panes": panes, "layout": layout.layout, "sync": layout.sync, "focus": layout.focus })
+            }
+            None => single_pane_view(pane),
+        };
+        let text = serde_json::to_vec_pretty(&saved)
             .map_err(|error| format!("export_bundle: serialize view: {error}"))?;
         let rel = format!("views/{}.json", entry["id"].as_str().unwrap_or_default());
         zip.start_file(&rel, small)
@@ -1494,8 +1516,7 @@ fn write_bundle_mimetype(zip: &mut ZipWriter<File>) -> Result<(), String> {
         .map_err(|error| format!("bundle: zip mimetype: {error}"))
 }
 
-/// A saved view of one viewer; more panes, a layout and sync come with
-/// multiple viewers (docs/nvbundle-v2.md).
+/// A saved view of one viewer.
 fn single_pane_view(pane: Value) -> Value {
     json!({ "panes": { MAIN_VIEW: pane }, "focus": MAIN_VIEW })
 }
@@ -5794,6 +5815,7 @@ mod tests {
             notes: String::new(),
             pane: json!({ "app": { "slide": { "url": url, "center": [10, 20], "extent": [300, 200] } } }),
             thumbnail: None,
+            layout: None,
         };
         let out = dir.join("slide.nvb");
         export_bundle(&handle, &out, &[], &[], &[view(url)], "2026-12-11T00:00:00Z").unwrap();
@@ -5844,8 +5866,20 @@ mod tests {
             notes: format!("{title} notes"),
             pane: json!({ "app": { "drawing": format!("{title}_drawing") } }),
             thumbnail: Some(stage_bundle_part(thumb).unwrap()),
+            layout: None,
         };
-        let views = [step("s1", png), step("s2", b"\x89PNG\r\n\x1a\nnext")];
+        // Step 2 shows two viewers.
+        let mut two_panes = step("s2", b"\x89PNG\r\n\x1a\nnext");
+        two_panes.layout = Some(PaneLayout {
+            focus: "a".into(),
+            panes: json!({ "b": { "app": { "viewMode": "render" } } })
+                .as_object()
+                .unwrap()
+                .clone(),
+            layout: json!({ "type": "row", "weights": [1, 1], "children": ["a", "b"] }),
+            sync: json!([{ "kind": "crosshair", "members": ["a", "b"] }]),
+        });
+        let views = [step("s1", png), two_panes];
         let zip_path = dir.join("deck.nvb");
         let export = |parts: &[BundlePart], views: &[BundleView]| {
             export_bundle(
@@ -5877,10 +5911,11 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[1]["title"], "s2");
         assert_eq!(steps[1]["notes"], "s2 notes");
-        assert_eq!(
-            steps[1]["view"]["panes"]["main"]["app"]["drawing"],
-            "s2_drawing"
-        );
+        let two = &steps[1]["view"];
+        assert_eq!(two["panes"]["a"]["app"]["drawing"], "s2_drawing");
+        assert_eq!(two["panes"]["b"]["app"]["viewMode"], "render");
+        assert_eq!(two["focus"], "a");
+        assert_eq!(two["layout"]["children"], json!(["a", "b"]));
         assert!(steps[0]["thumbnail"]
             .as_str()
             .unwrap()
