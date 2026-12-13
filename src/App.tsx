@@ -615,10 +615,13 @@ export function App(): JSX.Element {
       return
     }
     if (!isTauri()) {
-      void navigator.clipboard.writeText(path).then(
-        () => setStatus(`Copied ${path}`),
-        () => setStatus(path),
-      )
+      // Outside a secure context `navigator.clipboard` is undefined; fall back to the status bar.
+      void Promise.resolve()
+        .then(() => navigator.clipboard.writeText(path))
+        .then(
+          () => setStatus(`Copied ${path}`),
+          () => setStatus(path),
+        )
       return
     }
     void createNeuroflowClient()
