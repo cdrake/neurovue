@@ -8,6 +8,7 @@ import {
   renderVolumeLevels,
   VIEW_MODES,
   type ViewModeId,
+  windowOptionForLayer,
 } from './NiivueStage'
 
 /** A viewer beside the stage: the view it held when focus left it, kept in sync
@@ -77,6 +78,16 @@ export function PaneViewer({
           ...(layer.calMin !== undefined ? { calMin: layer.calMin } : {}),
           ...(layer.calMax !== undefined ? { calMax: layer.calMax } : {}),
         })),
+      )
+      if (cancelled) return
+      // The stage's window (robust range, overlay half-max), so panes match it.
+      await Promise.all(
+        layers.map((layer, index) =>
+          nv?.setVolume?.(
+            index,
+            windowOptionForLayer(layer, nv.volumes?.[index]),
+          ),
+        ),
       )
       if (cancelled) return
       if (camera) {

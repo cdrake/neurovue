@@ -1815,8 +1815,13 @@ button {
   gap: 2px;
 }
 
-/* Side by side when wide, stacked when tall. */
-@media (orientation: portrait) {
+/* Side by side when the stage is wide, stacked when it is tall (a narrow
+   column beside the dataset browser, as well as a portrait screen). */
+.nv-niivue-pane {
+  container-type: size;
+}
+
+@container (aspect-ratio < 1) {
   .nv-niivue-pane > .nv-viewers {
     flex-direction: column;
   }

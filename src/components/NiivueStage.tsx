@@ -3041,7 +3041,7 @@ function blockVolumeDims(
 //     label colormap, and clamping to a robust intensity range would drop the
 //     label indices outside 2nd–98th percentile (parcels vanish / miscolor).
 // Returns no keys when the volume's stats aren't available yet (still loading).
-function windowOptionForLayer(
+export function windowOptionForLayer(
   layer: NiivueRenderLayer,
   volume: { robustMin?: number; robustMax?: number } | undefined,
 ): { calMin?: number; calMax?: number } {
