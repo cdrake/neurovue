@@ -609,9 +609,19 @@ export function App(): JSX.Element {
     void isAvailable().then(setHasPipelines)
   }, [])
   function revealPath(path: string): void {
-    // The browser can't show a file manager; a NIfTI loads as an overlay instead.
+    // The browser can't show a file manager: a NIfTI loads as an overlay, anything else copies its path.
     if (!isTauri() && isNifti(path)) {
       void addOverlayFromPath(path).catch((error) => setStatus(String(error)))
+      return
+    }
+    if (!isTauri()) {
+      // Outside a secure context `navigator.clipboard` is undefined; fall back to the status bar.
+      void Promise.resolve()
+        .then(() => navigator.clipboard.writeText(path))
+        .then(
+          () => setStatus(`Copied ${path}`),
+          () => setStatus(path),
+        )
       return
     }
     void createNeuroflowClient()
@@ -4065,7 +4075,7 @@ function LayerPanel({
                           onClick={() => onRevealRun(tag.sessionDir)}
                           type="button"
                         >
-                          Reveal run
+                          {isTauri() ? 'Reveal run' : 'Copy run path'}
                         </button>
                       ) : null}
                     </div>

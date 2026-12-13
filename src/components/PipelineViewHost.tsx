@@ -90,8 +90,9 @@ const sessionDir = (r: BatchRow): string => {
 }
 
 // The browser can't reveal files; App loads a NIfTI as an overlay instead.
+const revealLabel = (): string => (isTauri() ? 'Reveal' : 'Copy path')
 const outputAction = (path: string): string =>
-  isTauri() || !isNifti(path) ? 'Reveal' : 'Load'
+  !isTauri() && isNifti(path) ? 'Load' : revealLabel()
 
 const reusedRun = (r: BatchRow): string => {
   const f = r.run?.finished
@@ -571,7 +572,7 @@ export function PipelineViewHost(props: PipelineViewHostProps): JSX.Element {
             type="button"
             onClick={() => props.onReveal(status.settingsPath)}
           >
-            Reveal settings file
+            {isTauri() ? 'Reveal settings file' : 'Copy settings path'}
           </button>
           <button type="button" onClick={() => setReload((n) => n + 1)}>
             Check again
@@ -696,7 +697,7 @@ export function PipelineViewHost(props: PipelineViewHostProps): JSX.Element {
                     onClick={() => props.onReveal(sessionDir(r))}
                     type="button"
                   >
-                    Reveal
+                    {revealLabel()}
                   </button>
                 ) : null}
                 {r.target.itemId ? (
