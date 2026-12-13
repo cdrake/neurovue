@@ -1,4 +1,9 @@
-import { DziSource, NVSlide } from '@niivue/niivue'
+import {
+  DziSource,
+  NVSlide,
+  type NVSlideScreen,
+  type NVSlideViewport,
+} from '@niivue/niivue'
 
 // 2D OME-Zarr microscopy stores mirrored on Hugging Face at a pinned commit
 // (the same set as niivue's demo-ext-tile); each store states its own credit.
@@ -31,6 +36,48 @@ export const SAMPLE_SLIDES: readonly SampleSlide[] = [
   hint,
   url: `${ZARR}${name}.ome.zarr`,
 }))
+
+/** A slide view as a bundle keeps it: the centre and the extent on show, in
+ *  slide pixels, so it reopens on any screen size showing the same region. */
+export interface SlideFrame {
+  center: [number, number]
+  extent: [number, number]
+}
+
+export function slideFrame(
+  viewport: NVSlideViewport,
+  screen: NVSlideScreen,
+): SlideFrame {
+  return {
+    center: [viewport.centerX, viewport.centerY],
+    extent: [
+      screen.widthCss / viewport.scale,
+      screen.heightCss / viewport.scale,
+    ],
+  }
+}
+
+/** The viewport showing all of `frame` on `screen` (scale: CSS px per slide px). */
+export function frameViewport(
+  frame: SlideFrame,
+  screen: NVSlideScreen,
+): NVSlideViewport {
+  const [width, height] = frame.extent
+  return {
+    centerX: frame.center[0],
+    centerY: frame.center[1],
+    scale: Math.min(screen.widthCss / width, screen.heightCss / height),
+  }
+}
+
+/** The last path segment, without the query or fragment. */
+export function slideName(url: string): string {
+  let path = url
+  try {
+    path = new URL(url).pathname
+  } catch {}
+  return path.replace(/\/+$/, '').split('/').pop() || url
+}
 
 /** A slide by URL: Deep Zoom (.dzi) in core, else an OME-Zarr store. */
 export async function openSlideUrl(

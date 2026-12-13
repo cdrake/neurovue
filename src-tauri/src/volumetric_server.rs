@@ -1067,7 +1067,7 @@ pub struct BundleExportResult {
 /// every interaction and would defeat the cache, and for a dataset hand-off the
 /// embedded view is only a default the recipient can change. So a cached bundle
 /// may carry a slightly stale view; the data (the expensive part) is exact.
-/// Its annotations are the exception: shapes are content, not a default.
+/// Its annotations and slide are the exception: content, not a default.
 pub fn share_cache_key(
     handle: &ServerHandle,
     volume_ids: &[String],
@@ -1077,10 +1077,10 @@ pub fn share_cache_key(
     let volumes = lock_recover(&handle.volumes);
     let mut hasher = DefaultHasher::new();
     if let [view] = views {
-        view.pane["app"]
-            .get("annotations")
-            .map(|a| a.to_string())
-            .hash(&mut hasher);
+        // A slide bundle is a few KB, so its whole view is content.
+        for key in ["annotations", "slide"] {
+            view.pane["app"].get(key).map(|a| a.to_string()).hash(&mut hasher);
+        }
     } else {
         // A deck's steps are saved snapshots, not the live view: all content.
         for view in views {
@@ -1164,7 +1164,12 @@ pub fn export_bundle(
     if views.is_empty() {
         return Err("export_bundle: no view to save".to_string());
     }
-    if volume_ids.is_empty() {
+    // A slide-only bundle (a microscopy view) carries no volumes.
+    let has_slide = views.iter().any(|view| pane_slide_url(&view.pane).is_some());
+    if has_slide && (views.len() > 1 || !volume_ids.is_empty()) {
+        return Err("export_bundle: a slide view travels alone, not in a deck or with volumes".to_string());
+    }
+    if volume_ids.is_empty() && !has_slide {
         return Err("export_bundle: no volumes selected for export".to_string());
     }
 
@@ -1185,7 +1190,7 @@ pub fn export_bundle(
         }
         out
     };
-    if selected.is_empty() {
+    if selected.is_empty() && !has_slide {
         return Err("export_bundle: none of the selected volumes have a source file".to_string());
     }
     let staged = parts
@@ -1292,8 +1297,17 @@ fn write_bundle_zip(
             "thumbnail": thumb,
         }));
     }
+    let mut slides: Vec<Value> = Vec::new();
     for (entry, view) in manifest_views.iter_mut().zip(views) {
-        let text = serde_json::to_vec_pretty(&single_pane_view(view.pane.clone()))
+        let mut pane = view.pane.clone();
+        if let Some(url) = pane_slide_url(&pane).map(str::to_owned) {
+            let slide = &mut pane["app"]["slide"];
+            slide["resource"] = json!(slide_resource(&mut slides, &url)?);
+            if let Some(slide) = slide.as_object_mut() {
+                slide.remove("url");
+            }
+        }
+        let text = serde_json::to_vec_pretty(&single_pane_view(pane))
             .map_err(|error| format!("export_bundle: serialize view: {error}"))?;
         let rel = format!("views/{}.json", entry["id"].as_str().unwrap_or_default());
         zip.start_file(&rel, small)
@@ -1388,8 +1402,10 @@ fn write_bundle_zip(
         }));
     }
 
+    let slides_used = !slides.is_empty();
+    manifest_volumes.extend(slides);
     let bids = bids_dataset_info(handle);
-    let manifest = json!({
+    let mut manifest = json!({
         "nvbundle": BUNDLE_FORMAT.to_string(),
         "kind": "dataset-subset",
         "createdAt": created_at,
@@ -1402,6 +1418,10 @@ fn write_bundle_zip(
         "views": manifest_views,
         "start": "v1",
     });
+    if slides_used {
+        manifest["extensionsUsed"] = json!([SLIDES_EXTENSION]);
+        manifest["extensionsRequired"] = json!([SLIDES_EXTENSION]);
+    }
 
     let manifest_text = serde_json::to_string_pretty(&manifest)
         .map_err(|error| format!("export_bundle: serialize manifest: {error}"))?;
@@ -1412,6 +1432,51 @@ fn write_bundle_zip(
     zip.finish()
         .map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
     Ok(total_bytes)
+}
+
+/// Slides are linked by URL, not carried, so a reader without this extension
+/// must refuse the bundle rather than open it empty.
+const SLIDES_EXTENSION: &str = "NV_slides";
+const KNOWN_EXTENSIONS: [&str; 1] = [SLIDES_EXTENSION];
+
+fn pane_slide_url(pane: &Value) -> Option<&str> {
+    pane["app"]["slide"]["url"].as_str()
+}
+
+/// Opening a bundle fetches its slides, so only https URLs with a host travel.
+fn is_https_url(url: &str) -> bool {
+    let Some(rest) = url.get(..8).filter(|scheme| scheme.eq_ignore_ascii_case("https://")) else {
+        return false;
+    };
+    let authority = url[rest.len()..].split(['/', '?', '#']).next().unwrap_or_default();
+    // An IPv6 literal keeps its colons inside the brackets.
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((host, tail)) => (host, tail.strip_prefix(':')),
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    !host.is_empty()
+        && !authority.contains('@')
+        && !url.contains(char::is_whitespace)
+        && port.is_none_or(|port| port.parse::<u16>().is_ok())
+}
+
+/// The id of `url`'s slide resource, added on first use.
+fn slide_resource(slides: &mut Vec<Value>, url: &str) -> Result<String, String> {
+    if !is_https_url(url) {
+        return Err(format!("export_bundle: a slide must be an https URL, not {url}"));
+    }
+    if let Some(slide) = slides.iter().find(|slide| slide["url"] == url) {
+        return Ok(slide["id"].as_str().unwrap_or_default().to_string());
+    }
+    let id = format!("slide{}", slides.len() + 1);
+    slides.push(json!({ "id": id, "kind": "slide", "url": url }));
+    Ok(id)
 }
 
 /// The bundle format's major version; it changes only when older readers would
@@ -1477,15 +1542,27 @@ fn check_manifest(manifest: &Value) -> Result<(), String> {
             "This bundle uses an old format ({major}) that NeuroVue no longer opens."
         ));
     }
-    if let Some(required) = manifest["extensionsRequired"]
+    let missing: Vec<&str> = manifest["extensionsRequired"]
         .as_array()
-        .filter(|required| !required.is_empty())
-    {
-        let names: Vec<&str> = required.iter().filter_map(Value::as_str).collect();
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !KNOWN_EXTENSIONS.contains(name))
+        .collect();
+    if !missing.is_empty() {
         return Err(format!(
             "This bundle needs features this NeuroVue doesn't have: {}.",
-            names.join(", ")
+            missing.join(", ")
         ));
+    }
+    let resources: Vec<&Value> = manifest["resources"].as_array().into_iter().flatten().collect();
+    let slides: Vec<&&Value> = resources.iter().filter(|resource| resource["kind"] == "slide").collect();
+    if slides.iter().any(|slide| !slide["url"].as_str().is_some_and(is_https_url)) {
+        return Err("This bundle links a slide by a URL other than https.".to_string());
+    }
+    let views = manifest["views"].as_array().map_or(1, Vec::len);
+    if !slides.is_empty() && (slides.len() > 1 || views > 1 || resources.len() > 1) {
+        return Err("This bundle mixes a slide with other views, which NeuroVue doesn't open.".to_string());
     }
     Ok(())
 }
@@ -5686,6 +5763,55 @@ mod tests {
         assert!(check(required).contains("org.lab.warp"));
         assert!(check_manifest(&json!({ "nvbundle": "nvd" })).is_err());
         assert!(check_manifest(&json!({ "nvbundle": "2", "x-later": true })).is_ok());
+        let slide = |url: &str| {
+            check_manifest(&json!({
+                "nvbundle": "2",
+                "extensionsRequired": [SLIDES_EXTENSION],
+                "resources": [{ "id": "slide1", "kind": "slide", "url": url }],
+            }))
+        };
+        assert!(slide("https://example.org/a.zarr").is_ok());
+        assert!(slide("https://[::1]:8443/a.zarr").is_ok());
+        for bad in ["file:///etc/passwd", "https:///a.zarr", "https://user@x.org/a", "https://x.org:99999/a"] {
+            assert!(slide(bad).is_err(), "{bad}");
+        }
+        let deck = json!({
+            "nvbundle": "2",
+            "resources": [{ "id": "slide1", "kind": "slide", "url": "https://x.org/a" }],
+            "views": [{}, {}],
+        });
+        assert!(check_manifest(&deck).is_err());
+    }
+
+    #[test]
+    fn a_slide_view_travels_as_a_linked_resource() {
+        let dir = scratch_dir("bundle-slide");
+        write_nifti(&dir.join("t1.nii.gz"), [4, 4, 4], 7);
+        let handle = open_offline(&json!({ "volumes": [dir.join("t1.nii.gz")] })).unwrap();
+        let url = "https://example.org/slide.ome.zarr";
+        let view = |url: &str| BundleView {
+            title: String::new(),
+            notes: String::new(),
+            pane: json!({ "app": { "slide": { "url": url, "center": [10, 20], "extent": [300, 200] } } }),
+            thumbnail: None,
+        };
+        let out = dir.join("slide.nvb");
+        export_bundle(&handle, &out, &[], &[], &[view(url)], "2026-12-11T00:00:00Z").unwrap();
+        let read = read_unzipped(&out, &dir.join("unzipped"));
+        assert_eq!(read["allVerified"], true);
+        assert_eq!(read["manifest"]["extensionsRequired"], json!([SLIDES_EXTENSION]));
+        assert_eq!(
+            read["manifest"]["resources"],
+            json!([{ "id": "slide1", "kind": "slide", "url": url }])
+        );
+        let slide = &read["view"]["panes"]["main"]["app"]["slide"];
+        assert_eq!(slide["resource"], "slide1");
+        assert_eq!(slide["extent"], json!([300, 200]));
+        assert!(slide.get("url").is_none());
+        let http = export_bundle(&handle, &out, &[], &[], &[view("http://a/b")], "t");
+        assert!(http.is_err());
+        let deck = export_bundle(&handle, &out, &[], &[], &[view(url), view(url)], "t");
+        assert!(deck.is_err());
     }
 
     #[test]

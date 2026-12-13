@@ -41,6 +41,7 @@ import {
   BUNDLE_CAMERA_KEYS,
   type BundleCamera,
   type BundleDocument,
+  thumbnailPng,
 } from '../domain/bundle'
 import type {
   Backend,
@@ -121,20 +122,12 @@ export interface StageSnapshot {
   thumbnail: () => Promise<Blob | null>
 }
 
-const THUMBNAIL_WIDTH = 512
-
 async function canvasThumbnail(nv: NiiVueLike | null): Promise<Blob | null> {
   const image = nv?.getCanvasImage?.()
   if (!image) return null
   const full = new OffscreenCanvas(image.width, image.height)
   full.getContext('2d')?.putImageData(image, 0, 0)
-  const scale = Math.min(1, THUMBNAIL_WIDTH / image.width)
-  const thumb = new OffscreenCanvas(
-    Math.round(image.width * scale),
-    Math.round(image.height * scale),
-  )
-  thumb.getContext('2d')?.drawImage(full, 0, 0, thumb.width, thumb.height)
-  return thumb.convertToBlob({ type: 'image/png' })
+  return thumbnailPng(full)
 }
 
 // The viewer as a linked NiiVue document: each volume's and mesh's url maps to
