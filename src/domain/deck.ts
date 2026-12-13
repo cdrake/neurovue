@@ -6,6 +6,7 @@ import {
   type BundleExportView,
   type BundlePane,
   type BundlePart,
+  type BundleView,
   bundleViewVolumeIds,
   stageBundleBytes,
 } from './bundle'
@@ -23,6 +24,59 @@ export interface DeckStep {
   /** The step's drawing as NIfTI (gzipped when saved here). */
   drawing: () => Promise<Blob | null>
   meshes: () => Promise<MeshLayer[]>
+  /** The viewers beside this one, when the view has more than one. */
+  layout?: PaneLayout
+}
+
+/** A view's viewers (docs/nvbundle-v2.md): the stage shows the focused one,
+ *  the others are held as captured when focus left them. */
+export interface PaneLayout {
+  /** Pane ids in layout order, the focused one included. */
+  order: string[]
+  focus: string
+  others: Record<string, DeckStep>
+}
+
+/** At most this many viewers side by side; each holds its own copy of its volumes on the GPU. */
+export const MAX_PANES = 4
+
+/** `step` at `live`'s crosshair and camera, which synced viewers share. */
+export function followView(step: DeckStep, live: BundlePane): DeckStep {
+  const { azimuth, elevation, scaleMultiplier, pan2Dxyzmm } =
+    live.document.scene ?? {}
+  const camera = Object.fromEntries(
+    Object.entries({ azimuth, elevation, scaleMultiplier, pan2Dxyzmm }).filter(
+      ([, value]) => value !== undefined,
+    ),
+  )
+  const { view } = step
+  return {
+    ...step,
+    view: {
+      ...view,
+      document: {
+        ...view.document,
+        scene: { ...view.document.scene, ...camera },
+      },
+      app: { ...view.app, crosshairMm: live.app.crosshairMm },
+    },
+  }
+}
+
+/** The pane ids of a read view in layout order: the layout tree's leaves, then any pane it leaves out. */
+export function paneOrder(view: BundleView): string[] {
+  const leaves: string[] = []
+  const walk = (node: unknown): void => {
+    if (typeof node === 'string') leaves.push(node)
+    else if (node && typeof node === 'object' && 'children' in node) {
+      const { children } = node as { children: unknown }
+      if (Array.isArray(children)) children.forEach(walk)
+    }
+  }
+  walk(view.layout)
+  const ids = Object.keys(view.panes)
+  const order = [...new Set(leaves)].filter((id) => ids.includes(id))
+  return [...order, ...ids.filter((id) => !order.includes(id))]
 }
 
 export async function gzip(bytes: Uint8Array): Promise<Blob> {
@@ -66,8 +120,11 @@ export async function stageDeck(
   const views: BundleExportView[] = []
   const parts: BundlePart[] = []
   const volumeIds = new Set<string>()
-  for (const [index, step] of steps.entries()) {
-    const prefix = `v${index + 1}`
+  // One pane's drawing and meshes, its parts named `prefix_…` so each pane finds its own.
+  const stagePane = async (
+    step: DeckStep,
+    prefix: string,
+  ): Promise<BundlePane> => {
     const app = { ...step.view.app }
     const base = app.layers.base
     const drawing = await step.drawing()
@@ -95,6 +152,7 @@ export async function stageDeck(
         sha256: await stageBlob(mesh.file),
       })
     }
+    for (const id of bundleViewVolumeIds(step.view)) volumeIds.add(id)
     // The document links each mesh by mesh id; the bundle names it by part.
     const document = {
       ...step.view.document,
@@ -103,12 +161,42 @@ export async function stageDeck(
         url: (mesh.url && partIds.get(mesh.url)) ?? mesh.url,
       })),
     }
-    const pane: BundlePane = { ...step.view, document, app }
+    return { ...step.view, document, app }
+  }
+  for (const [index, step] of steps.entries()) {
+    const prefix = `v${index + 1}`
+    const pane = await stagePane(step, prefix)
     const thumbnail = step.thumbnail
       ? await stageBlob(await (await fetch(step.thumbnail)).blob())
       : undefined
-    views.push({ title: step.title, notes: step.notes, pane, thumbnail })
-    for (const id of bundleViewVolumeIds(step.view)) volumeIds.add(id)
+    const view: BundleExportView = {
+      title: step.title,
+      notes: step.notes,
+      pane,
+      thumbnail,
+    }
+    const { layout } = step
+    if (layout) {
+      const others: Record<string, BundlePane> = {}
+      for (const [id, other] of Object.entries(layout.others)) {
+        others[id] = await stagePane(other, `${prefix}_${id}`)
+      }
+      view.layout = {
+        focus: layout.focus,
+        panes: others,
+        // shortcut: one row of equal panes (the screen stacks them in portrait); weights when panes resize.
+        layout: {
+          type: 'row',
+          weights: layout.order.map(() => 1),
+          children: layout.order,
+        },
+        sync: (['crosshair', '2d', '3d'] as const).map((kind) => ({
+          kind,
+          members: layout.order,
+        })),
+      }
+    }
+    views.push(view)
   }
   return { views, parts, volumeIds: [...volumeIds] }
 }

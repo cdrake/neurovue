@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { BundlePane } from './bundle'
-import { type DeckStep, remapBundleView, stageDeck } from './deck'
+import { type DeckStep, paneOrder, remapBundleView, stageDeck } from './deck'
 import type { MeshLayer } from './meshes'
 
 const view = (base: string): BundlePane => ({
@@ -65,6 +65,33 @@ describe('stageDeck', () => {
       opacity: 0.5,
     })
     expect(volumeIds).toEqual(['t1', 'gone', 'lo', 't2'])
+  })
+
+  test('a view of two viewers saves both and reads back in layout order', async () => {
+    const twoPanes = {
+      ...step('t1', null, []),
+      layout: {
+        order: ['b', 'a'],
+        focus: 'a',
+        others: { b: step('flair', new Blob(['d']), []) },
+      },
+    }
+    const { views, parts, volumeIds } = await stageDeck(
+      [twoPanes],
+      async () => 'sha',
+    )
+    const saved = views[0].layout
+    expect(saved?.panes.b.app.drawing).toBe('v1_b_drawing')
+    expect(parts.map((part) => part.id)).toEqual(['v1_b_drawing'])
+    expect(volumeIds).toEqual(['t1', 'gone', 'lo', 'flair'])
+    // As Rust writes it: the focused pane joins the others.
+    const read = {
+      panes: { ...saved?.panes, a: views[0].pane },
+      focus: saved?.focus,
+      layout: saved?.layout,
+    }
+    expect(paneOrder(read)).toEqual(['b', 'a'])
+    expect(paneOrder({ panes: read.panes })).toEqual(['b', 'a'])
   })
 })
 

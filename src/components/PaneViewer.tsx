@@ -1,0 +1,121 @@
+import { useEffect, useRef } from 'react'
+import type { BundleCamera } from '../domain/bundle'
+import type { Backend } from '../domain/desktop'
+import {
+  loadNiiVue,
+  type NiiVueLike,
+  type NiivueRenderLayer,
+  renderVolumeLevels,
+  VIEW_MODES,
+  type ViewModeId,
+} from './NiivueStage'
+
+/** A viewer beside the stage: the view it held when focus left it, kept in sync
+ *  with the stage's crosshair and camera. Tapping it brings it to the stage.
+ *  shortcut: no drawing, annotations, meshes, atlas labels or clip planes here;
+ *  they return when the pane takes focus. Draw them here if side-by-side review needs them. */
+export function PaneViewer({
+  backend,
+  layers,
+  viewMode,
+  camera,
+  crosshairMm,
+  label,
+  coarse,
+  onViewer,
+  onFocus,
+}: {
+  backend: Backend
+  layers: NiivueRenderLayer[]
+  viewMode: string
+  camera: BundleCamera | null
+  crosshairMm: [number, number, number] | null
+  label: string
+  /** Load one level below the finest, an eighth of the memory (phones and tablets). */
+  coarse: boolean
+  onViewer: (nv: NiiVueLike | null) => void
+  onFocus: () => void
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  // A pane's view is fixed while it is unfocused; the parent keys it by pane, so mount once.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loaded once per pane
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    let nv: NiiVueLike | null = null
+    let cancelled = false
+    let loaded = false
+    void (async () => {
+      const { NiiVue } = await loadNiiVue(backend)
+      if (cancelled) return
+      nv = new NiiVue({
+        backend,
+        isAntiAlias: backend !== 'webgpu',
+        backgroundColor: [0.02, 0.024, 0.018, 1],
+        isResizeCanvas: true,
+        isOrientCubeVisible: true,
+        show3Dcrosshair: false,
+        showRender: 1,
+        sliceType: (
+          VIEW_MODES.find((mode) => mode.id === (viewMode as ViewModeId)) ??
+          VIEW_MODES[VIEW_MODES.length - 1]
+        ).sliceType,
+        loadingText: '',
+      })
+      await nv.attachToCanvas(canvas)
+      if (cancelled) return
+      // One level: a pane does not refine in steps like the stage.
+      await nv.loadVolumes(
+        layers.map((layer, index) => ({
+          url: levelUrl(layer, coarse),
+          name: layer.item.label,
+          colormap: layer.colormap,
+          colormapNegative: layer.colormapNegative ?? '',
+          opacity: layer.opacity,
+          isColorbarVisible: index === 0,
+          ...(layer.calMin !== undefined ? { calMin: layer.calMin } : {}),
+          ...(layer.calMax !== undefined ? { calMax: layer.calMax } : {}),
+        })),
+      )
+      if (cancelled) return
+      if (camera) {
+        nv.azimuth = camera.azimuth
+        nv.elevation = camera.elevation
+        nv.scaleMultiplier = camera.scaleMultiplier
+        nv.pan2Dxyzmm = Float32Array.from(camera.pan2Dxyzmm)
+      }
+      if (crosshairMm) nv.setCrosshairPos?.(crosshairMm)
+      nv.drawScene()
+      loaded = true
+      onViewer(nv)
+    })()
+      .catch(() => {})
+      // Unmounted mid-load: tear down once the load has stopped, not under it.
+      .finally(() => {
+        if (cancelled && !loaded) nv?.destroy?.()
+      })
+    return () => {
+      cancelled = true
+      onViewer(null)
+      if (loaded) nv?.destroy?.()
+    }
+  }, [])
+
+  return (
+    <button
+      aria-label={`Show ${label} on the stage`}
+      className="nv-pane-viewer"
+      onClick={onFocus}
+      type="button"
+    >
+      <canvas ref={canvasRef} />
+      <span className="nv-pane-viewer-label">{label}</span>
+    </button>
+  )
+}
+
+function levelUrl(layer: NiivueRenderLayer, coarse: boolean): string {
+  const levels = renderVolumeLevels(layer.item)
+  return levels[Math.max(0, levels.length - (coarse ? 2 : 1))].url
+}

@@ -295,7 +295,7 @@ type ChunkVolumeGridFn = (
   haloSize?: [number, number, number],
 ) => ChunkPlan
 
-interface NiiVueLike {
+export interface NiiVueLike {
   canvas?: HTMLCanvasElement
   // Client (CSS) coordinates to canvas pixels, or null outside the canvas.
   clientToCanvas?(clientX: number, clientY: number): [number, number] | null
@@ -500,6 +500,8 @@ interface NiiVueLike {
   drawScene(): void
   resize?: () => void
   destroy?: () => void
+  // Shares crosshair and camera with other viewers; no targets stops it.
+  broadcastTo?(targets?: NiiVueLike[], options?: Record<string, boolean>): void
 }
 
 interface RenderVolumeLevel {
@@ -581,7 +583,7 @@ export type ViewModeId =
   | 'sagittal'
   | 'multiplanar'
   | 'render'
-const VIEW_MODES: Array<{
+export const VIEW_MODES: Array<{
   id: ViewModeId
   label: string
   shortLabel: string
@@ -2865,7 +2867,7 @@ async function syncMeshes(
   return ids
 }
 
-async function loadNiiVue(backend: Backend): Promise<LoadedNiiVue> {
+export async function loadNiiVue(backend: Backend): Promise<LoadedNiiVue> {
   if (backend === 'webgpu') {
     try {
       return toLoadedNiiVue(await import('@niivue/niivue/webgpu'))
@@ -3438,7 +3440,7 @@ function layerStackLabel(layers: NiivueRenderLayer[]): string {
     : primary
 }
 
-function renderVolumeLevels(item: DesktopItem): RenderVolumeLevel[] {
+export function renderVolumeLevels(item: DesktopItem): RenderVolumeLevel[] {
   const levels = item.levels
     .filter((level) => level.raw)
     .map((level) => ({
