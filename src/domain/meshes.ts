@@ -130,13 +130,17 @@ export function meshColorFromHex(hex: string): [number, number, number] {
   ]
 }
 
-/** A bundle's meshes, in its saved draw order and with their saved look. */
+/**
+ * A bundle's meshes, in its saved draw order and with their saved look. Each
+ * keeps its part id as its mesh id, the id the step's document links it by.
+ */
 export async function readBundleMeshes(
   bundlePath: string,
   resources: ReadonlyArray<{ id: string; data: string; label?: string }>,
   display: ReadonlyArray<
     Pick<MeshLayer, 'id' | 'color' | 'opacity' | 'visible'>
   >,
+  read: typeof readMeshLayer = readMeshLayer,
 ): Promise<MeshLayer[]> {
   const ordered = display.flatMap((look) => {
     const resource = resources.find((candidate) => candidate.id === look.id)
@@ -144,11 +148,12 @@ export async function readBundleMeshes(
   })
   return Promise.all(
     ordered.map(async ({ resource, look }, index) => {
-      const mesh = await readMeshLayer(`${bundlePath}/${resource.data}`, index)
+      const mesh = await read(`${bundlePath}/${resource.data}`, index)
       const name = resource.label ?? mesh.name
       const { color, opacity, visible } = look
       return {
         ...mesh,
+        id: resource.id,
         name,
         file: new File([mesh.file], name),
         color,

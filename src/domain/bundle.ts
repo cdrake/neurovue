@@ -713,6 +713,26 @@ export function focusedPane(view: BundleView | null): BundlePane | undefined {
   return view.panes[view.focus ?? ''] ?? Object.values(view.panes)[0]
 }
 
+/** Whether every viewer of every view has the shape this build replays (a
+ *  pre-release NeuroVue wrote v2 panes without `app`). Checked before the
+ *  open dataset is replaced. */
+export function bundleViewsReadable(
+  bundle: Pick<BundleReadResult, 'view' | 'views'>,
+): boolean {
+  return [bundle.view, ...(bundle.views ?? []).map((read) => read.view)].every(
+    (view) =>
+      !view ||
+      (typeof view.panes === 'object' &&
+        view.panes !== null &&
+        Object.values(view.panes).every(
+          (pane) =>
+            !!pane?.document &&
+            typeof pane.document === 'object' &&
+            Array.isArray(pane.app?.layers?.overlays),
+        )),
+  )
+}
+
 /** The slide a slide bundle's view shows: its URL, and the saved frame (null,
  *  opening fitted, when it can't make a scale). Undefined for other bundles. */
 export function bundleSlide(

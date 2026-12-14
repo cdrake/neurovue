@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { BundlePane } from './bundle'
 import { type DeckStep, paneOrder, remapBundleView, stageDeck } from './deck'
-import type { MeshLayer } from './meshes'
+import { type MeshLayer, readBundleMeshes } from './meshes'
 
 const view = (base: string): BundlePane => ({
   document: {
@@ -92,6 +92,25 @@ describe('stageDeck', () => {
     }
     expect(paneOrder(read)).toEqual(['b', 'a'])
     expect(paneOrder({ panes: read.panes })).toEqual(['b', 'a'])
+  })
+
+  test('an imported step exported again keeps its meshes linked', async () => {
+    const recorded: BundlePane = {
+      ...view('t1'),
+      document: { meshes: [{ url: 'v2_mesh-1', color: [1, 0, 0, 1] }] },
+    }
+    // The read gives the mesh this session's next id, as readMeshLayer does.
+    const meshes = await readBundleMeshes(
+      '/bundle',
+      [{ id: 'v2_mesh-1', data: 'data/lh.pial' }],
+      [{ id: 'v2_mesh-1', color: [1, 0, 0], opacity: 1, visible: true }],
+      async () => ({ ...mesh, id: 'mesh-9' }),
+    )
+    const imported = { ...step('t1', null, meshes), view: recorded }
+    const { views, parts } = await stageDeck([imported], async () => 'sha')
+    expect(parts.map((part) => part.id)).toEqual(
+      views[0].pane.document.meshes?.map((linked) => linked.url ?? '') ?? [],
+    )
   })
 })
 

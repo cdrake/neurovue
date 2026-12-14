@@ -1601,6 +1601,10 @@ fn slide_resource(slides: &mut Vec<Value>, url: &str) -> Result<String, String> 
 /// The bundle format's major version; it changes only when older readers would
 /// misread a bundle. Additive fields don't bump it.
 const BUNDLE_FORMAT: u64 = 2;
+/// Far above a real deck's volumes, meshes, views and thumbnails.
+const MAX_BUNDLE_ENTRIES: usize = 10_000;
+/// The views and thumbnails read_bundle inlines in its reply, every copy counted.
+const MAX_BUNDLE_INLINE_BYTES: u64 = 64 * 1024 * 1024;
 const BUNDLE_MIME: &str = "application/vnd.neurovue.bundle+zip";
 const MAIN_VIEW: &str = "main";
 
@@ -1673,7 +1677,32 @@ fn check_manifest(manifest: &Value) -> Result<(), String> {
             missing.join(", ")
         ));
     }
-    let resources: Vec<&Value> = manifest["resources"].as_array().into_iter().flatten().collect();
+    let resources: Vec<&Value> = manifest["resources"]
+        .as_array()
+        .ok_or("This bundle was made by a pre-release NeuroVue and can't be opened.")?
+        .iter()
+        .collect();
+    let step_count = manifest["views"].as_array().map_or(0, Vec::len);
+    if resources.len() + step_count > MAX_BUNDLE_ENTRIES {
+        return Err("This bundle holds too many files to open.".to_string());
+    }
+    // Every file the bundle names must sit inside it, or the import would read
+    // a local file in its place.
+    let sidecars = resources
+        .iter()
+        .flat_map(|resource| resource["sidecars"].as_array().into_iter().flatten());
+    let steps = manifest["views"].as_array().into_iter().flatten();
+    if resources
+        .iter()
+        .copied()
+        .chain(sidecars)
+        .map(|entry| &entry["data"])
+        .chain(steps.flat_map(|step| [&step["data"], &step["thumbnail"]]))
+        .filter_map(Value::as_str)
+        .any(escapes_bundle)
+    {
+        return Err("This bundle names a file outside itself, so NeuroVue won't open it.".to_string());
+    }
     let slides: Vec<&&Value> = resources.iter().filter(|resource| resource["kind"] == "slide").collect();
     if slides.iter().any(|slide| !slide["url"].as_str().is_some_and(is_https_url)) {
         return Err("This bundle links a slide by a URL other than https.".to_string());
@@ -2198,6 +2227,10 @@ fn extract_bundle_zip(zip_path: &FsPath) -> Result<PathBuf, String> {
         )
     })?;
 
+    // Each entry is a file on disk; the byte budget alone lets millions of empty ones through.
+    if archive.len() > MAX_BUNDLE_ENTRIES {
+        return Err("read_bundle: this bundle holds too many files to open.".to_string());
+    }
     let imports_dir = imports_dir();
     let out_root = imports_dir.join(bundle_import_dir_name(zip_path));
     // The name is a single sanitized segment, so this always holds; check anyway
@@ -2289,40 +2322,48 @@ pub fn read_bundle(path: &FsPath) -> Result<Value, String> {
         .map_err(|error| format!("read_bundle: parse {}: {error}", manifest_path.display()))?;
     check_manifest(&manifest)?;
 
+    // Hashed and read once per distinct file, however many entries name it.
+    let mut hashes: HashMap<String, Result<String, &'static str>> = HashMap::new();
     let mut verification: Vec<Value> = Vec::new();
     let mut all_verified = true;
     for resource in manifest["resources"].as_array().into_iter().flatten() {
-        verify_bundle_entry(&root, resource, &mut verification, &mut all_verified);
+        verify_bundle_entry(&root, resource, &mut hashes, &mut verification, &mut all_verified);
         for sidecar in resource["sidecars"].as_array().into_iter().flatten() {
-            verify_bundle_entry(&root, sidecar, &mut verification, &mut all_verified);
+            verify_bundle_entry(&root, sidecar, &mut hashes, &mut verification, &mut all_verified);
         }
     }
     for view in manifest["views"].as_array().into_iter().flatten() {
-        verify_bundle_entry(&root, view, &mut verification, &mut all_verified);
+        verify_bundle_entry(&root, view, &mut hashes, &mut verification, &mut all_verified);
     }
-    let read_entry = |entry: &Value| -> Option<Vec<u8>> {
-        fs::read(bundle_entry_path(&root, entry.as_str()?)?).ok()
+    let mut reads: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
+    // Counts every copy, before reading: a step repeating one big thumbnail repeats it in the reply.
+    let mut inlined: u64 = 0;
+    let mut read_entry = |entry: &Value| -> Result<Option<Vec<u8>>, String> {
+        let Some(path) = entry.as_str().and_then(|rel| bundle_entry_path(&root, rel)) else {
+            return Ok(None);
+        };
+        inlined += fs::metadata(&path).map_or(0, |meta| meta.len());
+        if inlined > MAX_BUNDLE_INLINE_BYTES {
+            return Err("read_bundle: this bundle's views are too large to open.".to_string());
+        }
+        Ok(reads.entry(path).or_insert_with_key(|path| fs::read(path).ok()).clone())
     };
     // Every step, with its thumbnail inline (a deck panel shows them all).
-    let views: Vec<Value> = manifest["views"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|entry| {
-            use base64::Engine;
-            json!({
-                "id": entry["id"],
-                "title": entry["title"],
-                "notes": entry["notes"],
-                "thumbnail": read_entry(&entry["thumbnail"]).map(|png| format!(
-                    "data:image/png;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(png)
-                )),
-                "view": read_entry(&entry["data"])
-                    .and_then(|text| serde_json::from_slice::<Value>(&text).ok()),
-            })
-        })
-        .collect();
+    let mut views: Vec<Value> = Vec::new();
+    for entry in manifest["views"].as_array().into_iter().flatten() {
+        use base64::Engine;
+        views.push(json!({
+            "id": entry["id"],
+            "title": entry["title"],
+            "notes": entry["notes"],
+            "thumbnail": read_entry(&entry["thumbnail"])?.map(|png| format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(png)
+            )),
+            "view": read_entry(&entry["data"])?
+                .and_then(|text| serde_json::from_slice::<Value>(&text).ok()),
+        }));
+    }
     let start_view = views
         .iter()
         .find(|view| view["id"] == manifest["start"])
@@ -2339,14 +2380,22 @@ pub fn read_bundle(path: &FsPath) -> Result<Value, String> {
     }))
 }
 
-/// `rel` inside the bundle root; None when it would escape (absolute or `..`).
-fn bundle_entry_path(root: &FsPath, rel: &str) -> Option<PathBuf> {
-    let rel_path = FsPath::new(rel);
-    let escapes = rel_path.is_absolute()
-        || rel_path
+/// Whether `rel` leaves the bundle root, as written or percent-decoded: the
+/// webview's mesh and mask reads decode the path. Only plain names pass, since
+/// Windows calls `/etc` and `C:x` relative though both leave the root.
+fn escapes_bundle(rel: &str) -> bool {
+    use std::path::Component;
+    let escapes = |path: &str| {
+        !FsPath::new(path)
             .components()
-            .any(|component| matches!(component, std::path::Component::ParentDir));
-    (!escapes).then(|| root.join(rel_path))
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    };
+    escapes(rel) || escapes(&crate::dataset::percent_decode(rel))
+}
+
+/// `rel` inside the bundle root; None when it would escape.
+fn bundle_entry_path(root: &FsPath, rel: &str) -> Option<PathBuf> {
+    (!escapes_bundle(rel)).then(|| root.join(rel))
 }
 
 /// Hash-check one manifest entry (`{ data, sha256 }`) and push a result record.
@@ -2354,6 +2403,7 @@ fn bundle_entry_path(root: &FsPath, rel: &str) -> Option<PathBuf> {
 fn verify_bundle_entry(
     root: &FsPath,
     entry: &Value,
+    hashes: &mut HashMap<String, Result<String, &'static str>>,
     out: &mut Vec<Value>,
     all_verified: &mut bool,
 ) {
@@ -2362,14 +2412,18 @@ fn verify_bundle_entry(
     };
     let expected = entry.get("sha256").and_then(Value::as_str).unwrap_or("");
 
-    let (status, actual) = match bundle_entry_path(root, rel) {
-        None => ("invalid", None),
-        Some(file) if !file.is_file() => ("missing", None),
-        Some(file) => match sha256_file(&file) {
-            Ok(hash) if hash == expected => ("ok", Some(hash)),
-            Ok(hash) => ("mismatch", Some(hash)),
-            Err(_) => ("unreadable", None),
-        },
+    let hashed = hashes
+        .entry(rel.to_string())
+        .or_insert_with(|| match bundle_entry_path(root, rel) {
+            None => Err("invalid"),
+            Some(file) if !file.is_file() => Err("missing"),
+            Some(file) => sha256_file(&file).map_err(|_| "unreadable"),
+        })
+        .clone();
+    let (status, actual) = match hashed {
+        Ok(hash) if hash == expected => ("ok", Some(hash)),
+        Ok(hash) => ("mismatch", Some(hash)),
+        Err(status) => (status, None),
     };
     if status != "ok" {
         *all_verified = false;
@@ -5873,6 +5927,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bundle_naming_a_file_outside_itself_is_refused() {
+        let dir = scratch_dir("bundle-escape");
+        let bundle = dir.join("b");
+        fs::create_dir_all(bundle.join("data")).unwrap();
+        fs::write(dir.join("x.gii"), b"outside").unwrap();
+        for data in ["../x.gii", "%2e%2e/x.gii", "data/%2E%2E/%2e%2e/x.gii", "%2Fetc/x.gii", "/etc/x.gii"] {
+            let manifest = json!({
+                "nvbundle": "2",
+                "resources": [{ "id": "m", "kind": "mesh", "data": data }],
+            });
+            fs::write(bundle.join("manifest.json"), manifest.to_string()).unwrap();
+            let error = read_bundle(&bundle).unwrap_err();
+            assert!(error.contains("outside itself"), "{data}: {error}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn other_formats_and_unknown_required_extensions_are_refused() {
         let check = |manifest: Value| check_manifest(&manifest).unwrap_err();
         assert!(check(json!({ "nvbundle": "3" })).contains("newer NeuroVue"));
@@ -5880,7 +5952,8 @@ mod tests {
         let required = json!({ "nvbundle": "2", "extensionsRequired": ["org.lab.warp"] });
         assert!(check(required).contains("org.lab.warp"));
         assert!(check_manifest(&json!({ "nvbundle": "nvd" })).is_err());
-        assert!(check_manifest(&json!({ "nvbundle": "2", "x-later": true })).is_ok());
+        assert!(check_manifest(&json!({ "nvbundle": "2", "resources": [], "x-later": true })).is_ok());
+        assert!(check(json!({ "nvbundle": "2" })).contains("pre-release"));
         let slide = |url: &str| {
             check_manifest(&json!({
                 "nvbundle": "2",

@@ -118,6 +118,7 @@ import {
   buildBundlePane,
   bundleSlide,
   bundleVerifyFailures,
+  bundleViewsReadable,
   bundleVolumeIds,
   clearStoredData,
   type DrawingBase,
@@ -2304,6 +2305,13 @@ export function App(): JSX.Element {
       return true
     }
 
+    if (!bundleViewsReadable(bundle)) {
+      setStatus(
+        "This bundle was made by a pre-release NeuroVue and can't be opened.",
+        'error',
+      )
+      return false
+    }
     // Load the bundle's copied volumes as the working dataset (the data/ dir
     // opens like any dataset; each volume's new id is its filename stem), but
     // record the bundle itself in recents — `dataDir` is a temp extraction.

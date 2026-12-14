@@ -3,6 +3,7 @@ import {
   applyBundleView,
   type BundlePane,
   buildBundlePane,
+  bundleViewsReadable,
   bundleViewVolumeIds,
   focusedPane,
 } from './bundle'
@@ -17,6 +18,22 @@ describe('focusedPane', () => {
     expect(focusedPane({ panes })?.app.viewMode).toBe('axial')
     expect(focusedPane(null)).toBeUndefined()
   })
+})
+
+test('a view written before panes had app state is refused', () => {
+  const current = {
+    document: {},
+    app: { layers: { base: 't1', overlays: [], atlas: null } },
+  } as unknown as BundlePane
+  // #102-#104 wrote `{ documentKind, document }` under the same format 2.
+  const early = { documentKind: 'neurovue-view-1', document: {} }
+  const read = (panes: unknown) => ({
+    view: null,
+    views: [{ id: 'v1', thumbnail: null, view: { panes } as never }],
+  })
+  expect(bundleViewsReadable(read({ main: current }))).toBe(true)
+  expect(bundleViewsReadable(read({ main: early }))).toBe(false)
+  expect(bundleViewsReadable(read(undefined))).toBe(false)
 })
 
 describe('a saved view round trip', () => {
