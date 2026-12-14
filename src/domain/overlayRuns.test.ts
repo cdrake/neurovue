@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   groupOverlaysByRun,
+  type OverlayRun,
   type RunTag,
   supersededRunOverlays,
 } from './overlayRuns'
@@ -27,11 +28,43 @@ test('groupOverlaysByRun keeps order and splits untagged runs', () => {
   ])
 })
 
+const run = (runId: string, output: string): OverlayRun => ({
+  ...tag(runId),
+  output,
+})
+
 test('supersededRunOverlays drops an earlier run of the same source only', () => {
-  const other = { ...tag('c'), source: 'bet:/sub-02' }
-  const runs = { a1: tag('a'), a2: tag('a'), c1: other }
+  const other = { ...run('c', 'mask'), source: 'bet:/sub-02' }
+  const runs = { a1: run('a', 'mask'), a2: run('a', 'brain'), c1: other }
   // a2 is the same path the rerun loaded again (a reused run), so it stays.
   expect(
-    supersededRunOverlays(runs, 'bet:/sub-01', new Set(['a2', 'b1'])),
+    supersededRunOverlays(
+      runs,
+      'bet:/sub-01',
+      new Map([
+        ['a2', 'brain'],
+        ['b1', 'mask'],
+      ]),
+    ),
+  ).toEqual(['a1'])
+})
+
+test('supersededRunOverlays keeps an earlier output the rerun failed to load', () => {
+  const runs = { a1: run('a', 'mask'), a2: run('a', 'brain') }
+  // The rerun's mask failed to load; only its brain did.
+  expect(
+    supersededRunOverlays(runs, 'bet:/sub-01', new Map([['b2', 'brain']])),
+  ).toEqual(['a2'])
+  expect(supersededRunOverlays(runs, 'bet:/sub-01', new Map())).toEqual([])
+})
+
+test('supersededRunOverlays drops each earlier output when two outputs share a file', () => {
+  const runs = { a1: run('a', 'mask'), shared: run('b', 'brain') }
+  // The rerun wrote mask and brain to one path, so both loaded as one overlay.
+  expect(
+    supersededRunOverlays(runs, 'bet:/sub-01', [
+      ['shared', 'mask'],
+      ['shared', 'brain'],
+    ]),
   ).toEqual(['a1'])
 })

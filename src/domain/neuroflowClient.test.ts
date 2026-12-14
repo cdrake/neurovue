@@ -170,10 +170,10 @@ test('outputArtifacts flattens nested arrays and skips non-artifacts', () => {
     provenance: '',
     outputs: { a: art('1'), b: [art('2'), [art('3')]], c: 5, d: { x: 1 } },
   }
-  expect(outputArtifacts(s as never).map((a) => a.path)).toEqual([
-    '/p/1',
-    '/p/2',
-    '/p/3',
+  expect(outputArtifacts(s as never).map((a) => [a.path, a.output])).toEqual([
+    ['/p/1', 'a#0'],
+    ['/p/2', 'b#0'],
+    ['/p/3', 'b#1'],
   ])
 })
 

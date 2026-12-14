@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { absolutizeServerUrls } from './desktop'
+import { absolutizeServerUrls, timeoutSignal } from './desktop'
 
 // Behind Neurodesk's proxy the page base is /user/<name>/neurovue/.
 const base = 'https://hub.example/user/ada/neurovue/'
@@ -41,4 +41,17 @@ test('leaves absolute URLs, paths, and non-strings alone', () => {
     derivation: null,
   }
   expect(absolutizeServerUrls(value, base)).toEqual(value)
+})
+
+test('timeoutSignal aborts where AbortSignal.timeout is missing (WebKit < 16)', async () => {
+  const native = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout')
+  Reflect.deleteProperty(AbortSignal, 'timeout')
+  try {
+    const signal = timeoutSignal(1)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(signal.aborted).toBe(true)
+    expect((signal.reason as DOMException).name).toBe('TimeoutError')
+  } finally {
+    if (native) Object.defineProperty(AbortSignal, 'timeout', native)
+  }
 })
