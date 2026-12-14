@@ -2475,19 +2475,26 @@ export function App(): JSX.Element {
   }
 
   // Sends the drawing over a volume that arrived from a Mac back to that Mac:
-  // the one that sent the last file accepted here, when it can be found.
+  // the one that sent the last file accepted here, and no other.
   async function handleSendDrawing(drawing: Uint8Array): Promise<void> {
     if (!drawingBase || isSharingBundle) return
+    const mac = sendOffer.lastFrom
+    if (!mac) {
+      setStatus(
+        'Send the volume from the Mac again: the drawing goes back to the Mac that sent it.',
+        'error',
+      )
+      return
+    }
     setIsSharingBundle(true)
-    setStatus('Looking for the Mac…')
+    setStatus(`Looking for ${mac}…`)
     try {
-      const targets = await listSendTargets()
-      const target =
-        targets.find((candidate) => candidate.name === sendOffer.lastFrom) ??
-        targets[0]
+      const target = (await listSendTargets()).find(
+        (candidate) => candidate.name === mac,
+      )
       if (!target) {
         setStatus(
-          "Couldn't find a Mac running NeuroVue on this network. If it's running, allow Local Network for NeuroVue in Settings → Privacy & Security.",
+          `Couldn't find ${mac} running NeuroVue on this network. If it's running, allow Local Network for NeuroVue in Settings → Privacy & Security.`,
           'error',
         )
         return

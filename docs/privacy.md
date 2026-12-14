@@ -4,7 +4,7 @@ title: NeuroVue Privacy Policy
 
 # NeuroVue Privacy Policy
 
-_Effective 9 December 2026_
+_Effective 14 December 2026_
 
 NeuroVue is a viewer for neuroimaging data on macOS, Windows, Linux, iPhone and
 iPad. It is built to keep your data on your device.
@@ -23,9 +23,13 @@ a working copy in its own app storage, which is removed with the app.
 
 Send to iPad moves a file from a Mac to an iPhone or iPad on the same local
 network. It happens only when you start it. The receiving device must turn on
-receiving and accept each transfer, and both screens show the same code. The
+receiving and accept each transfer, and both screens show a code: the file goes
+only after the sending device's person confirms the receiving screen shows the
+same one. Checking the code on both screens is what keeps another device on the
+network from taking either device's place. Before that check, the receiving
+device is told the file's name and size and the sending device's name. The
 transfer goes directly between the two devices and never through a server, and
-is encrypted with TLS 1.3. Matching codes mean no one sits in between.
+is encrypted with TLS 1.3.
 
 ## Microscopy samples and URLs
 

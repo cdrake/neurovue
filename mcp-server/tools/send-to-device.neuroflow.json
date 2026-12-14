@@ -4,7 +4,7 @@
   "kind": "tool",
   "id": "org.neurovue/send-to-device",
   "version": "1.0.0",
-  "description": "Sends the volume shown (with the overlays over it), or the whole dataset, to NeuroVue on another device on the local network, typically an iPad to draw on. The person there is asked to accept; this returns once they have and it has arrived, or once they decline.",
+  "description": "Sends the volume shown (with the overlays over it), or the whole dataset, to NeuroVue on another device on the local network, typically an iPad to draw on. The person there is asked to accept, and the person here to confirm the code both screens show; this returns once both have and it has arrived, or once either declines.",
   "inputs": {
     "device": {
       "type": "core:string",

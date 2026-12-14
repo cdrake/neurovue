@@ -1,7 +1,8 @@
 // The sending half of Send to iPad (a Mac sending a dataset, or an iPad
 // sending a drawing back): offer a staged file to a receiver found by
-// bonjour.rs, wait while the person there accepts or declines, then upload
-// it. The protocol is receive.rs's: two HTTP/1.1 requests, each on its own
+// bonjour.rs, wait while the person there accepts or declines and the person
+// here confirms both screens show the same code, then upload it. Bonjour
+// names prove nothing, so the code is what stops a look-alike getting the file. The protocol is receive.rs's: two HTTP/1.1 requests, each on its own
 // TLS connection (tls.rs), the second pinned to the device the first reached.
 #![cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
 
@@ -41,17 +42,17 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// Per read or write during the upload, not the whole transfer.
 const TRANSFER_STALL: Duration = Duration::from_secs(30);
 
-/// Offers `path` to the receiver at `addresses` and uploads it once accepted.
-/// `on_secured` hears the code both ends show, once the connection is
-/// encrypted and before the person there is asked. The error is a sentence
-/// for the status line.
+/// Offers `path` to the receiver at `addresses` and uploads it once accepted
+/// there and confirmed here. `confirm` is asked whether the receiver shows the
+/// code, once the offer is out (the receiver shows it from then on); nothing
+/// is uploaded unless it says yes. The error is a sentence for the status line.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) fn send_file(
     addresses: &[SocketAddr],
     device: &str,
     path: &Path,
     from: &str,
-    on_secured: impl FnOnce(&str),
+    confirm: impl FnOnce(&str) -> bool,
 ) -> Result<(), String> {
     let _background = crate::background::BackgroundTask::begin("Send");
     let name = path
@@ -64,19 +65,24 @@ pub(crate) fn send_file(
     let offer = serde_json::json!({ "name": name, "from": from, "size": size }).to_string();
 
     let (address, offered) = connect(addresses, device, None)?;
-    on_secured(&offered.code);
     let mut stream = offered.stream;
     stream
         .set_read_timeout(Some(ANSWER_WAIT))
         .map_err(|error| format!("send: {error}"))?;
-    let (status, body) = request(
+    let unreachable = |error: std::io::Error| format!("Couldn't reach {device}: {error}");
+    write_request(
         &mut stream,
         "POST /offer",
         "application/json",
         offer.len() as u64,
         &mut offer.as_bytes(),
     )
-    .map_err(|error| format!("Couldn't reach {device}: {error}"))?;
+    .map_err(unreachable)?;
+    let code = offered.code;
+    if !confirm(&code) {
+        return Err(format!("Not sent: {device} didn't show code {code}."));
+    }
+    let (status, body) = read_response(&mut stream).map_err(unreachable)?;
     match status {
         200 => {}
         403 => return Err(format!("{device} declined {name}.")),
@@ -98,18 +104,41 @@ pub(crate) fn send_file(
         .set_read_timeout(Some(TRANSFER_STALL))
         .and_then(|()| stream.set_write_timeout(Some(TRANSFER_STALL)))
         .map_err(|error| format!("send: {error}"))?;
-    let (status, _) = request(
+    let (status, _) = write_request(
         &mut stream,
         &format!("PUT /upload/{token}"),
         "application/octet-stream",
         size,
         &mut file,
     )
+    .and_then(|()| read_response(&mut stream))
     .map_err(|error| format!("Sending to {device} failed: {error}"))?;
     if status != 200 {
         return Err(format!("{device} didn't keep the file ({status})."));
     }
     Ok(())
+}
+
+/// Asks the person here whether `device` shows `code`: a native dialog rather
+/// than the page, so a send an agent starts waits on a person too.
+pub(crate) fn confirm_code(app: &tauri::AppHandle, device: &str, code: &str) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let (answer, answered) = std::sync::mpsc::channel();
+    app.dialog()
+        .message(format!(
+            "Send only if {device} shows, or showed when it asked to accept, code {code}. \
+             Another code means another device may be answering in its name."
+        ))
+        .title(format!("Did {device} show {code}?"))
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Send".into(),
+            "Don't Send".into(),
+        ))
+        .show(move |send| {
+            let _ = answer.send(send);
+        });
+    // No longer than the receiver waits; a late click then sends nothing.
+    answered.recv_timeout(ANSWER_WAIT).unwrap_or(false)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -118,7 +147,7 @@ pub(crate) fn send_file(
     _device: &str,
     _path: &Path,
     _from: &str,
-    _on_secured: impl FnOnce(&str),
+    _confirm: impl FnOnce(&str) -> bool,
 ) -> Result<(), String> {
     Err("Send to iPad needs macOS or iOS.".to_string())
 }
@@ -144,25 +173,28 @@ fn connect(
     ))
 }
 
-/// Sends one request with a `length`-byte body read from `body`, and returns
-/// the response's status and body.
-fn request(
-    stream: &mut (impl Read + Write),
+/// Sends one request with a `length`-byte body read from `body`.
+fn write_request(
+    stream: &mut impl Write,
     request_line: &str,
     content_type: &str,
     length: u64,
     body: &mut dyn Read,
-) -> std::io::Result<(u16, Vec<u8>)> {
+) -> std::io::Result<()> {
     write!(
         stream,
         "{request_line} HTTP/1.1\r\nHost: neurovue\r\nContent-Type: {content_type}\r\n\
          Content-Length: {length}\r\nConnection: close\r\n\r\n"
     )?;
     std::io::copy(body, stream)?;
-    stream.flush()?;
+    stream.flush()
+}
 
+/// The response's status and body. Capped: the answers are a few bytes, and
+/// a hostile receiver could otherwise stream until this runs out of memory.
+fn read_response(stream: &mut impl Read) -> std::io::Result<(u16, Vec<u8>)> {
     let mut response = Vec::new();
-    stream.read_to_end(&mut response)?;
+    stream.take(64 << 10).read_to_end(&mut response)?;
     let split = response
         .windows(4)
         .position(|window| window == b"\r\n\r\n")

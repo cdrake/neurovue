@@ -25,7 +25,7 @@ use std::{
     collections::HashMap,
     path::{Path as FsPath, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{Emitter, EventTarget, Manager};
 use tokio::{io::AsyncWriteExt, sync::oneshot};
@@ -36,6 +36,17 @@ const OFFER_EVENT: &str = "neurovue-send-offered";
 /// timed out, or the sender gave up).
 const OFFER_CLOSED_EVENT: &str = "neurovue-send-offer-closed";
 const OFFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// For a request's head, and an offer's body: both arrive at once from a
+/// real sender, so a slow one is holding the connection open.
+const REQUEST_WAIT: Duration = Duration::from_secs(10);
+/// An accepted offer's token lasts while its sender confirms the code (send.rs
+/// ANSWER_WAIT) and reconnects.
+const UPLOAD_WAIT: Duration = Duration::from_secs(180);
+/// Connections served at once. A sender uses one at a time; the cap bounds
+/// the sockets and file descriptors a flood of peers can take.
+const MAX_CONNECTIONS: usize = 16;
+/// An upload that sends nothing for this long has stalled or gone.
+const UPLOAD_STALL: Duration = Duration::from_secs(30);
 /// What the page can open; checked longest first so .nii.gz isn't read as .gz.
 const EXTENSIONS: [&str; 4] = [".nvb", ".nii.gz", ".nvd", ".nii"];
 
@@ -72,6 +83,7 @@ struct Pending {
 struct Upload {
     name: String,
     size: u64,
+    expires: Instant,
 }
 
 pub(crate) struct Receiver {
@@ -108,12 +120,30 @@ pub(crate) fn start(app: &tauri::AppHandle) -> std::io::Result<u16> {
             listening: Mutex::new(None),
         })
     });
+    if existing.is_none() {
+        // A quit mid-upload leaves its .part behind; no upload runs yet.
+        let entries = std::fs::read_dir(&receiver.inbox).into_iter().flatten();
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.extension().is_some_and(|ext| ext == "part") {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
     let router = Router::new()
         .route("/offer", post(offer))
         .route("/upload/:token", put(upload))
         .with_state(receiver.clone());
+    let live = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let listener = crate::tls::listen(move |accepted| {
-        tauri::async_runtime::spawn(serve(router.clone(), accepted));
+        // Over the cap, dropping the connection closes it.
+        let Ok(permit) = live.clone().try_acquire_owned() else {
+            return;
+        };
+        let router = router.clone();
+        tauri::async_runtime::spawn(async move {
+            serve(router, accepted).await;
+            drop(permit);
+        });
     })?;
     let port = listener.port;
     lock(&receiver.listening).replace(listener);
@@ -144,7 +174,10 @@ async fn serve(router: Router, accepted: crate::tls::Accepted) {
         code: accepted.code,
     };
     let service = hyper_util::service::TowerToHyperService::new(router.layer(Extension(session)));
+    // Without a timer hyper's header timeout never fires.
     if let Err(error) = hyper::server::conn::http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(REQUEST_WAIT)
         .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
         .await
     {
@@ -203,8 +236,14 @@ impl Drop for OfferGuard<'_> {
 async fn offer(
     State(receiver): State<Arc<Receiver>>,
     Extension(session): Extension<Session>,
-    Json(request): Json<OfferRequest>,
+    body: Body,
 ) -> Result<Json<Value>, StatusCode> {
+    let body = tokio::time::timeout(REQUEST_WAIT, axum::body::to_bytes(body, 4096))
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let request: OfferRequest =
+        serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     let name = offered_name(&request.name).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
     let id = random_token().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let (answer, answered) = oneshot::channel();
@@ -244,11 +283,15 @@ async fn offer(
         Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
     }
     let token = random_token().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    lock(&receiver.uploads).insert(
+    let now = Instant::now();
+    let mut uploads = lock(&receiver.uploads);
+    uploads.retain(|_, upload| upload.expires > now);
+    uploads.insert(
         token.clone(),
         Upload {
             name,
             size: request.size,
+            expires: now + UPLOAD_WAIT,
         },
     );
     Ok(Json(json!({ "token": token })))
@@ -259,7 +302,8 @@ async fn upload(
     Path(token): Path<String>,
     body: Body,
 ) -> StatusCode {
-    let Some(upload) = lock(&receiver.uploads).remove(&token) else {
+    let found = lock(&receiver.uploads).remove(&token);
+    let Some(upload) = found.filter(|upload| upload.expires > Instant::now()) else {
         return StatusCode::NOT_FOUND;
     };
     let _background = crate::background::BackgroundTask::begin("Receive");
@@ -289,7 +333,10 @@ async fn upload(
 async fn write_body(mut file: tokio::fs::File, body: Body, size: u64) -> Result<(), StatusCode> {
     let mut written: u64 = 0;
     let mut stream = body.into_data_stream();
-    while let Some(chunk) = stream.next().await {
+    while let Some(chunk) = tokio::time::timeout(UPLOAD_STALL, stream.next())
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    {
         let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
         written += chunk.len() as u64;
         if written > size {
@@ -311,9 +358,9 @@ async fn write_body(mut file: tokio::fs::File, body: Body, size: u64) -> Result<
 /// characters, and an extension the page opens.
 fn offered_name(name: &str) -> Option<String> {
     let base = FsPath::new(name).file_name()?.to_str()?;
-    let cleaned: String = base
+    let (stem, extension) = split_extension(base)?;
+    let cleaned: String = stem
         .chars()
-        .take(120)
         .map(|c| {
             if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
                 c
@@ -322,9 +369,16 @@ fn offered_name(name: &str) -> Option<String> {
             }
         })
         .collect();
-    let (stem, _) = split_extension(&cleaned)?;
-    let stem = stem.trim_matches(|c| c == '-' || c == '.');
-    (!stem.is_empty()).then(|| cleaned.trim_start_matches(['-', '.']).to_string())
+    let stem = cleaned.trim_start_matches(['-', '.']);
+    if stem.trim_end_matches(['-', '.']).is_empty() {
+        return None;
+    }
+    // In bytes, so "-2" and ".part" still fit in a 255-byte file name.
+    let mut end = stem.len().min(120);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(format!("{}{extension}", &stem[..end]))
 }
 
 /// `name` as (stem, extension) for one of EXTENSIONS, ignoring case.
@@ -382,11 +436,7 @@ mod tests {
             "/offer",
             post(|Extension(session): Extension<Session>| async move { session.code }),
         );
-        let listener = crate::tls::listen(move |accepted| {
-            tauri::async_runtime::spawn(serve(router.clone(), accepted));
-        })
-        .unwrap();
-        let address = std::net::SocketAddr::from(([127, 0, 0, 1], listener.port));
+        let (_listener, address) = serving(router);
         let mut sender = crate::tls::connect(address, None, Duration::from_secs(5)).unwrap();
         sender
             .stream
@@ -396,6 +446,79 @@ mod tests {
         sender.stream.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         assert!(response.ends_with(&sender.code), "{response}");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn serving(router: Router) -> (crate::tls::Listener, std::net::SocketAddr) {
+        let listener = crate::tls::listen(move |accepted| {
+            tauri::async_runtime::spawn(serve(router.clone(), accepted));
+        })
+        .unwrap();
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], listener.port));
+        (listener, address)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[test]
+    fn a_silent_connection_is_closed() {
+        use std::io::Read;
+        let (_listener, address) = serving(Router::new());
+        let mut silent = crate::tls::connect(address, None, Duration::from_secs(5)).unwrap();
+        silent
+            .stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let started = Instant::now();
+        // EOF, not the read timeout: the receiver hung up.
+        assert_eq!(silent.stream.read(&mut [0; 1]).unwrap(), 0);
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[test]
+    fn nothing_is_uploaded_until_the_code_is_confirmed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let uploads = Arc::new(AtomicUsize::new(0));
+        let counted = uploads.clone();
+        let router = Router::new()
+            .route("/offer", post(|| async { Json(json!({ "token": "t" })) }))
+            .route(
+                "/upload/:token",
+                put(move |body: Body| async move {
+                    let _ = axum::body::to_bytes(body, 1024).await;
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::OK
+                }),
+            );
+        let (_listener, address) = serving(router);
+        let dir = std::env::temp_dir().join(format!("nv-send-{}", random_token().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("anat.nvb");
+        std::fs::write(&path, b"bundle").unwrap();
+
+        let shown = Mutex::new(String::new());
+        let declined = crate::send::send_file(&[address], "iPad", &path, "Mac", |code| {
+            *lock(&shown) = code.to_string();
+            false
+        });
+        assert!(declined.is_err());
+        assert_eq!(lock(&shown).len(), 6);
+        assert_eq!(uploads.load(Ordering::SeqCst), 0);
+
+        crate::send::send_file(&[address], "iPad", &path, "Mac", |_| true).unwrap();
+        assert_eq!(uploads.load(Ordering::SeqCst), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_upload_gives_up() {
+        let dir = std::env::temp_dir().join(format!("nv-receive-{}", random_token().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::fs::File::create(dir.join("x.part")).unwrap();
+        let silent = futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        let written = write_body(file.into(), Body::from_stream(silent), 10).await;
+        assert_eq!(written, Err(StatusCode::REQUEST_TIMEOUT));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -415,6 +538,9 @@ mod tests {
         assert_eq!(offered_name("notes.txt"), None);
         assert_eq!(offered_name(".nvb"), None);
         assert_eq!(offered_name("archive.gz"), None);
+        // Long names keep their extension and fit a file name with "-2.part".
+        let long = offered_name(&format!("{}.nii.gz", "é".repeat(200))).unwrap();
+        assert!(long.ends_with(".nii.gz") && long.len() + 7 <= 255, "{long}");
     }
 
     #[test]

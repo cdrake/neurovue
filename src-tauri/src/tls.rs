@@ -224,6 +224,18 @@ mod tests {
     }
 
     #[test]
+    fn handshake_limits_count_per_address() {
+        let listener = listen(|_| {}).unwrap();
+        let held: Vec<_> = (0..12)
+            .map(|_| std::net::TcpStream::connect(loopback(listener.port)).unwrap())
+            .collect();
+        let other = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, listener.port));
+        assert!(connect(other, None, Duration::from_secs(5)).is_ok());
+        assert!(connect(loopback(listener.port), None, Duration::from_secs(5)).is_err());
+        drop(held);
+    }
+
+    #[test]
     fn dropping_the_listener_frees_its_callback() {
         let held = std::sync::Arc::new(());
         let (tx, rx) = mpsc::channel();

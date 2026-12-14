@@ -19,10 +19,18 @@
 
 #define NV_HASH CC_SHA256_DIGEST_LENGTH
 static const char EXPORTER_LABEL[] = "EXPORTER-neurovue-send";
-// Handshakes allowed per minute: guessing a 6-digit code needs about a million.
+// Handshakes allowed per minute from one address, so bare connects from one
+// peer lock out only it, and from all together, so many addresses can't
+// multiply the tries: matching a 6-digit code takes about a million, two
+// weeks at 48 a minute.
 static const int HANDSHAKES_PER_MINUTE = 12;
+static const int HANDSHAKES_PER_MINUTE_ALL = 48;
 // A peer that stalls its handshake or code exchange is dropped after this.
 static const int64_t EXCHANGE_SECONDS = 10;
+// A bridge that moves no bytes either way for this long is closed. Longer than
+// the quiet while a receiver waits for its person to answer (receive.rs
+// OFFER_TIMEOUT, 120 s), so it only ends a peer that has gone or stalled.
+static const int64_t IDLE_SECONDS = 150;
 
 typedef void (*nv_tls_accept_fn)(void *context, int fd, const char *peer, const char *code);
 
@@ -196,9 +204,17 @@ static void receiverExchange(nw_connection_t connection, void (^done)(NSString *
 
 #pragma mark Bridging
 
+/// Pushes `idle`'s deadline IDLE_SECONDS out: bytes just moved.
+static void stillActive(dispatch_source_t idle) {
+    dispatch_source_set_timer(idle, dispatch_time(DISPATCH_TIME_NOW, IDLE_SECONDS * NSEC_PER_SEC),
+                              DISPATCH_TIME_FOREVER, NSEC_PER_SEC);
+}
+
 /// Writes what arrives on `connection` to `fd`, one receive at a time.
-static void receiveInto(nw_connection_t connection, int fd, dispatch_queue_t writes, dispatch_group_t open) {
+static void receiveInto(nw_connection_t connection, int fd, dispatch_queue_t writes, dispatch_group_t open,
+                        dispatch_source_t idle) {
     nw_connection_receive(connection, 1, 64 * 1024, ^(dispatch_data_t data, nw_content_context_t context, bool complete, nw_error_t error) {
+        if (data) stillActive(idle);
         dispatch_async(writes, ^{
             __block bool ok = error == nil;
             if (data) dispatch_data_apply(data, ^bool(dispatch_data_t region, size_t offset, const void *bytes, size_t size) {
@@ -209,7 +225,7 @@ static void receiveInto(nw_connection_t connection, int fd, dispatch_queue_t wri
                 return ok;
             });
             if (ok && !complete) {
-                receiveInto(connection, fd, writes, open);
+                receiveInto(connection, fd, writes, open, idle);
                 return;
             }
             shutdown(fd, ok ? SHUT_WR : SHUT_RDWR);
@@ -226,7 +242,15 @@ static void bridge(nw_connection_t connection, int fd) {
     dispatch_group_t open = dispatch_group_create();
     dispatch_group_enter(open);
     dispatch_group_enter(open);
+    // Cancelling fails a pending receive and send, so both directions end.
+    dispatch_source_t idle = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, writes);
+    dispatch_source_set_event_handler(idle, ^{
+        nw_connection_cancel(connection);
+    });
+    stillActive(idle);
+    dispatch_resume(idle);
     dispatch_group_notify(open, writes, ^{
+        dispatch_source_cancel(idle);
         nw_connection_cancel(connection);
         close(fd);
     });
@@ -252,6 +276,7 @@ static void bridge(nw_connection_t connection, int fd) {
             dispatch_data_t data = dispatch_data_create(buffer, (size_t)n, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
             nw_connection_send(connection, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, false, ^(nw_error_t error) {
                 ok = error == nil;
+                if (ok) stillActive(idle);
                 dispatch_semaphore_signal(sent);
             });
             dispatch_semaphore_wait(sent, DISPATCH_TIME_FOREVER);
@@ -263,7 +288,7 @@ static void bridge(nw_connection_t connection, int fd) {
         dispatch_group_leave(open);
     });
 
-    receiveInto(connection, fd, writes, open);
+    receiveInto(connection, fd, writes, open, idle);
 }
 
 /// A socketpair: [0] for Rust, [1] for the bridge.
@@ -335,12 +360,22 @@ uint16_t nv_tls_listen(nv_tls_accept_fn on_accept, void (*release)(void *), void
     NVTLSListener *handle = [NVTLSListener new];
     handle->listener = listener;
     dispatch_queue_t queue = dispatch_queue_create("neurovue.tls.listen", DISPATCH_QUEUE_SERIAL);
-    NSMutableArray<NSDate *> *recent = [NSMutableArray array];
+    // Handshake times in the last minute, by peer address; read on `queue` only.
+    NSMutableDictionary<NSString *, NSMutableArray<NSDate *> *> *recent = [NSMutableDictionary dictionary];
     nw_listener_set_queue(listener, queue);
     nw_listener_set_new_connection_handler(listener, ^(nw_connection_t connection) {
-        [recent filterUsingPredicate:[NSPredicate predicateWithFormat:@"timeIntervalSinceNow > -60"]];
-        if (recent.count >= HANDSHAKES_PER_MINUTE) return nw_connection_cancel(connection);
-        [recent addObject:[NSDate date]];
+        NSPredicate *lastMinute = [NSPredicate predicateWithFormat:@"timeIntervalSinceNow > -60"];
+        NSUInteger total = 0;
+        for (NSString *peer in recent.allKeys) {
+            [recent[peer] filterUsingPredicate:lastMinute];
+            if (recent[peer].count == 0) [recent removeObjectForKey:peer];
+            total += recent[peer].count;
+        }
+        NSString *peer = peerAddress(connection);
+        if (!recent[peer]) recent[peer] = [NSMutableArray array];
+        if (recent[peer].count >= HANDSHAKES_PER_MINUTE || total >= HANDSHAKES_PER_MINUTE_ALL)
+            return nw_connection_cancel(connection);
+        [recent[peer] addObject:[NSDate date]];
         dispatch_queue_t accepted = dispatch_queue_create("neurovue.tls.accepted", DISPATCH_QUEUE_SERIAL);
         nw_connection_set_queue(connection, accepted);
         // Read and written only on `accepted`.
