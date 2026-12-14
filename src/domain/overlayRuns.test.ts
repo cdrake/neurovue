@@ -84,3 +84,15 @@ test('supersededRunOverlays keeps a shared file while one of its outputs failed 
     supersededRunOverlays(runs, 'bet:/sub-01', [['newBrain', 'brain']]),
   ).toEqual([])
 })
+
+// Codex 154-r3: a later run reusing the shared file must not forget the
+// output it failed to reload.
+test('a reused shared file keeps an output no later run reloaded', () => {
+  let runs = tagRunOverlay({}, 'shared', tag('a'), 'mask')
+  runs = tagRunOverlay(runs, 'shared', tag('a'), 'brain')
+  runs = tagRunOverlay(runs, 'shared', tag('b'), 'brain')
+  expect(runs.shared?.outputs).toEqual(['mask', 'brain'])
+  expect(
+    supersededRunOverlays(runs, 'bet:/sub-01', [['newBrain', 'brain']]),
+  ).toEqual([])
+})

@@ -10,15 +10,17 @@ export type RunTag = {
 /** A run's tag on one of its overlays, with the run outputs the overlay shows (two when they share a file). */
 export type OverlayRun = RunTag & { outputs: string[] }
 
-/** `runs` with overlay `id` tagged by `tag` showing `output` too, if `id` already shows one of this run. */
+/** `runs` with overlay `id` tagged by `tag` and showing `output` too. A reused file keeps the
+ *  outputs an earlier run showed through it, so one this run failed to reload is not dropped. */
 export function tagRunOverlay(
   runs: Record<string, OverlayRun>,
   id: string,
   tag: RunTag,
   output: string,
 ): Record<string, OverlayRun> {
-  const earlier = runs[id]?.runId === tag.runId ? runs[id].outputs : []
-  return { ...runs, [id]: { ...tag, outputs: [...earlier, output] } }
+  const earlier = runs[id]?.outputs ?? []
+  const outputs = earlier.includes(output) ? earlier : [...earlier, output]
+  return { ...runs, [id]: { ...tag, outputs } }
 }
 
 /** Overlay ids an earlier run with `source` left for outputs the latest run all loaded again.
