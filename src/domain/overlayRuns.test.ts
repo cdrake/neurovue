@@ -4,6 +4,7 @@ import {
   type OverlayRun,
   type RunTag,
   supersededRunOverlays,
+  tagRunOverlay,
 } from './overlayRuns'
 
 const tag = (runId: string): RunTag => ({
@@ -28,9 +29,9 @@ test('groupOverlaysByRun keeps order and splits untagged runs', () => {
   ])
 })
 
-const run = (runId: string, output: string): OverlayRun => ({
+const run = (runId: string, ...outputs: string[]): OverlayRun => ({
   ...tag(runId),
-  output,
+  outputs,
 })
 
 test('supersededRunOverlays drops an earlier run of the same source only', () => {
@@ -67,4 +68,19 @@ test('supersededRunOverlays drops each earlier output when two outputs share a f
       ['shared', 'brain'],
     ]),
   ).toEqual(['a1'])
+})
+
+// Codex 154-r2: a file shared by two outputs was dropped when only one of
+// them reloaded.
+test('supersededRunOverlays keeps a shared file while one of its outputs failed to reload', () => {
+  const runs = tagRunOverlay(
+    tagRunOverlay({}, 'oldShared', tag('a'), 'mask'),
+    'oldShared',
+    tag('a'),
+    'brain',
+  )
+  expect(runs.oldShared?.outputs).toEqual(['mask', 'brain'])
+  expect(
+    supersededRunOverlays(runs, 'bet:/sub-01', [['newBrain', 'brain']]),
+  ).toEqual([])
 })

@@ -202,6 +202,7 @@ import {
   type OverlayRun,
   type RunTag,
   supersededRunOverlays,
+  tagRunOverlay,
 } from './domain/overlayRuns'
 import type { BatchTarget } from './domain/pipelineTargets'
 import { readMaskFile } from './domain/saveFile'
@@ -1142,7 +1143,7 @@ export function App(): JSX.Element {
             },
           }))
         }
-        setNeuroflowRuns((runs) => ({ ...runs, [id]: { ...tag, output } }))
+        setNeuroflowRuns((runs) => tagRunOverlay(runs, id, tag, output))
         loaded.push([id, output])
       } catch (error) {
         setStatus(String(error))

@@ -7,10 +7,21 @@ export type RunTag = {
   source: string
 }
 
-/** A run's tag on one of its overlays, with the run output the overlay shows. */
-export type OverlayRun = RunTag & { output: string }
+/** A run's tag on one of its overlays, with the run outputs the overlay shows (two when they share a file). */
+export type OverlayRun = RunTag & { outputs: string[] }
 
-/** Overlay ids an earlier run with `source` left for an output the latest run loaded again.
+/** `runs` with overlay `id` tagged by `tag` showing `output` too, if `id` already shows one of this run. */
+export function tagRunOverlay(
+  runs: Record<string, OverlayRun>,
+  id: string,
+  tag: RunTag,
+  output: string,
+): Record<string, OverlayRun> {
+  const earlier = runs[id]?.runId === tag.runId ? runs[id].outputs : []
+  return { ...runs, [id]: { ...tag, outputs: [...earlier, output] } }
+}
+
+/** Overlay ids an earlier run with `source` left for outputs the latest run all loaded again.
  *  `loaded` pairs each overlay the latest run loaded with its output; an output that failed keeps
  *  its earlier overlay. Pairs, not a map: two outputs of one file share an overlay id. */
 export function supersededRunOverlays(
@@ -28,7 +39,7 @@ export function supersededRunOverlays(
     (id) =>
       runs[id].source === source &&
       !loadedIds.has(id) &&
-      reloaded.has(runs[id].output),
+      runs[id].outputs.every((output) => reloaded.has(output)),
   )
 }
 
