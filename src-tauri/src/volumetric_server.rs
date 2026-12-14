@@ -1451,9 +1451,106 @@ fn write_bundle_zip(
         .map_err(|error| format!("export_bundle: zip manifest.json: {error}"))?;
     zip.write_all(manifest_text.as_bytes())
         .map_err(|error| format!("export_bundle: write manifest.json: {error}"))?;
+    let crate_text = serde_json::to_string_pretty(&ro_crate_metadata(&manifest))
+        .map_err(|error| format!("export_bundle: serialize RO-Crate: {error}"))?;
+    zip.start_file("ro-crate-metadata.json", options)
+        .and_then(|()| zip.write_all(crate_text.as_bytes()).map_err(Into::into))
+        .map_err(|error| format!("export_bundle: zip ro-crate-metadata.json: {error}"))?;
     zip.finish()
         .map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
     Ok(total_bytes)
+}
+
+/// RO-Crate 1.2 metadata for a bundle, so every `.nvb` is also an RO-Crate zip
+/// that repositories (Zenodo, WorkflowHub, ...) and RO-Crate tools can read.
+/// `manifest.json` stays the source of truth; this is a view of it.
+fn ro_crate_metadata(manifest: &Value) -> Value {
+    let mut ids: HashSet<String> = HashSet::new();
+    let mut files: Vec<Value> = Vec::new();
+    let mut add = |id: &str, name: &Value, bytes: &Value, sha: &Value| {
+        // Steps sharing a mesh or drawing share its one copy.
+        if id.is_empty() || !ids.insert(id.to_string()) {
+            return;
+        }
+        let mut file = json!({ "@id": id, "@type": "File" });
+        if let Some(name) = name.as_str() {
+            file["name"] = json!(name);
+        }
+        if let Some(bytes) = bytes.as_u64() {
+            file["contentSize"] = json!(bytes.to_string());
+        }
+        if let Some(sha) = sha.as_str() {
+            file["sha256"] = json!(sha);
+        }
+        if id.ends_with(".json") {
+            file["encodingFormat"] = json!("application/json");
+        } else if id.ends_with(".png") {
+            file["encodingFormat"] = json!("image/png");
+        }
+        files.push(file);
+    };
+    let none = Value::Null;
+    add("manifest.json", &json!("NeuroVue bundle manifest"), &none, &none);
+    for resource in manifest["resources"].as_array().into_iter().flatten() {
+        // Slides are linked, not carried: a web-based data entity.
+        let id = resource["data"].as_str().or(resource["url"].as_str()).unwrap_or_default();
+        add(id, &resource["label"], &resource["bytes"], &resource["sha256"]);
+        for sidecar in resource["sidecars"].as_array().into_iter().flatten() {
+            let id = sidecar["data"].as_str().unwrap_or_default();
+            add(id, &sidecar["name"], &sidecar["bytes"], &sidecar["sha256"]);
+        }
+    }
+    for view in manifest["views"].as_array().into_iter().flatten() {
+        let id = view["data"].as_str().unwrap_or_default();
+        add(id, &view["title"], &view["bytes"], &view["sha256"]);
+        add(view["thumbnail"].as_str().unwrap_or_default(), &view["title"], &none, &none);
+    }
+
+    let created_at = &manifest["createdAt"];
+    let software = "https://github.com/cdrake/neurovue";
+    let mut root = json!({
+        "@id": "./",
+        "@type": "Dataset",
+        "name": manifest["source"]["datasetName"].as_str().unwrap_or("NeuroVue bundle"),
+        "description": "Volumes and saved views exported from NeuroVue; open the .nvb in NeuroVue to restore them.",
+        "datePublished": created_at,
+        "hasPart": files.iter().map(|file| json!({ "@id": file["@id"] })).collect::<Vec<_>>(),
+    });
+    if let Some(doi) = manifest["source"]["datasetDoi"].as_str() {
+        let doi = doi.trim_start_matches("doi:");
+        let url = if doi.starts_with("http") {
+            doi.to_string()
+        } else {
+            format!("https://doi.org/{doi}")
+        };
+        root["isBasedOn"] = json!({ "@id": url });
+    }
+    let mut graph = vec![
+        json!({
+            "@id": "ro-crate-metadata.json",
+            "@type": "CreativeWork",
+            "about": { "@id": "./" },
+            "conformsTo": { "@id": "https://w3id.org/ro/crate/1.2" },
+        }),
+        root,
+        json!({
+            "@id": software,
+            "@type": "SoftwareApplication",
+            "name": manifest["tool"]["name"],
+            "version": manifest["tool"]["version"],
+            "url": software,
+        }),
+        json!({
+            "@id": "#export",
+            "@type": "CreateAction",
+            "name": "Export NeuroVue bundle",
+            "endTime": created_at,
+            "instrument": { "@id": software },
+            "result": { "@id": "./" },
+        }),
+    ];
+    graph.extend(files);
+    json!({ "@context": "https://w3id.org/ro/crate/1.2/context", "@graph": graph })
 }
 
 /// Slides are linked by URL, not carried, so a reader without this extension
@@ -5934,6 +6031,29 @@ mod tests {
             fs::read(root.join("meshes/1-lh.pial")).unwrap(),
             b"other surface"
         );
+        let crate_text = fs::read(root.join("ro-crate-metadata.json")).unwrap();
+        let crate_doc: Value = serde_json::from_slice(&crate_text).unwrap();
+        let graph = crate_doc["@graph"].as_array().unwrap();
+        let has_part: Vec<&str> = graph[1]["hasPart"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["@id"].as_str().unwrap())
+            .collect();
+        // Every carried file once, shared copies included.
+        for path in [
+            "manifest.json",
+            "meshes/lh.pial",
+            "meshes/1-lh.pial",
+            "drawings/t1_drawing.nii",
+            "views/v2.json",
+            "thumbs/v1.png",
+        ] {
+            assert_eq!(has_part.iter().filter(|id| **id == path).count(), 1, "{path}");
+        }
+        for id in &has_part {
+            assert!(graph.iter().any(|entity| entity["@id"] == *id && entity["@type"] == "File"));
+        }
 
         let key = share_cache_key(&handle, &ids, &parts, &views);
         let mut redrawn = parts.clone();

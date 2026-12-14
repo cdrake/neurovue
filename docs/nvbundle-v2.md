@@ -183,7 +183,7 @@ manifest.json
    travels alone (one view, no volumes), and its URL must be https with a host. Opening one asks
    first, naming the host (and the sender, for a network send), and reaches the slide before
    closing what's open.
-7. **Interop (later):** RO-Crate export of the manifest + PROV.
+7. **Interop:** every `.nvb` carries `ro-crate-metadata.json` (RO-Crate 1.2), generated from the manifest, so it is also an RO-Crate zip. PROV activities join it when the provenance block lands.
 
 Decided: the `controls` hint applies on every open, not only in present mode. Deck steps are full
 snapshots, not panes shared by id: simpler and robust to reordering, and parts are deduplicated by
