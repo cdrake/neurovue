@@ -7,7 +7,9 @@ use objc2_foundation::{
     NSData, NSString, NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, NSURL,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const MAX_BOOKMARKS: usize = 32;
 /// Opened datasets, so recents reopen.
@@ -16,6 +18,14 @@ pub const RECENTS: &str = "bookmarks.json";
 pub const AGENT_FOLDERS: &str = "agent-folders.json";
 /// Folders picked so a lone file's neighbours (its JSON sidecars) are readable.
 pub const FOLDERS: &str = "folders.json";
+
+/// Paths whose access this run already started. Each start is held until quit,
+/// and unbalanced repeats leak sandbox extensions until none can be added.
+static STARTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Serializes the stores' load, update and write: reads run concurrently (an
+/// AFNI .HEAD and .BRIK pair), and an unlocked update loses one bookmark.
+static STORE_UPDATE: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize)]
 struct Bookmark {
@@ -58,6 +68,12 @@ pub fn reopen(name: &str, path: &Path) {
         return;
     }
     let key = path.to_string_lossy();
+    let mut started = STARTED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if started.contains(key.as_ref()) {
+        return;
+    }
     let Some(bookmark) = load(name).into_iter().find(|b| b.path == key) else {
         return;
     };
@@ -74,9 +90,15 @@ pub fn reopen(name: &str, path: &Path) {
             &mut stale,
         )
     };
-    if let Ok(url) = resolved {
-        // SAFETY: a plain message send on a valid URL.
-        unsafe { url.startAccessingSecurityScopedResource() };
+    let Ok(url) = resolved else { return };
+    // SAFETY: a plain message send on a valid URL.
+    if !unsafe { url.startAccessingSecurityScopedResource() } {
+        return;
+    }
+    started.insert(key.into_owned());
+    drop(started);
+    if stale.as_bool() {
+        remember(name, path);
     }
 }
 
@@ -109,6 +131,9 @@ pub fn remember(name: &str, path: &Path) {
         return;
     };
     let data = base64::engine::general_purpose::STANDARD.encode(data.to_vec());
+    let _update = STORE_UPDATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let bookmarks = upsert(load(name), path.to_string_lossy().into_owned(), data);
     if let Ok(json) = serde_json::to_vec(&bookmarks) {
         let _ = std::fs::write(store(name), json);
