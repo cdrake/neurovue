@@ -2380,15 +2380,15 @@ pub fn read_bundle(path: &FsPath) -> Result<Value, String> {
     }))
 }
 
-/// Whether `rel` leaves the bundle root (absolute or `..`), as written or
-/// percent-decoded: the webview's mesh and mask reads decode the path.
+/// Whether `rel` leaves the bundle root, as written or percent-decoded: the
+/// webview's mesh and mask reads decode the path. Only plain names pass, since
+/// Windows calls `/etc` and `C:x` relative though both leave the root.
 fn escapes_bundle(rel: &str) -> bool {
+    use std::path::Component;
     let escapes = |path: &str| {
-        let path = FsPath::new(path);
-        path.is_absolute()
-            || path
-                .components()
-                .any(|component| matches!(component, std::path::Component::ParentDir))
+        !FsPath::new(path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
     };
     escapes(rel) || escapes(&crate::dataset::percent_decode(rel))
 }
@@ -5932,7 +5932,7 @@ mod tests {
         let bundle = dir.join("b");
         fs::create_dir_all(bundle.join("data")).unwrap();
         fs::write(dir.join("x.gii"), b"outside").unwrap();
-        for data in ["../x.gii", "%2e%2e/x.gii", "data/%2E%2E/%2e%2e/x.gii", "%2Fetc/x.gii"] {
+        for data in ["../x.gii", "%2e%2e/x.gii", "data/%2E%2E/%2e%2e/x.gii", "%2Fetc/x.gii", "/etc/x.gii"] {
             let manifest = json!({
                 "nvbundle": "2",
                 "resources": [{ "id": "m", "kind": "mesh", "data": data }],
