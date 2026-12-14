@@ -126,10 +126,10 @@ pub(crate) fn confirm_code(app: &tauri::AppHandle, device: &str, code: &str) -> 
     let (answer, answered) = std::sync::mpsc::channel();
     app.dialog()
         .message(format!(
-            "Send only if {device} shows code {code}. If it shows another code or none, \
-             another device may be answering in its name."
+            "Send only if {device} shows, or showed when it asked to accept, code {code}. \
+             Another code means another device may be answering in its name."
         ))
-        .title(format!("Does {device} show {code}?"))
+        .title(format!("Did {device} show {code}?"))
         .buttons(MessageDialogButtons::OkCancelCustom(
             "Send".into(),
             "Don't Send".into(),

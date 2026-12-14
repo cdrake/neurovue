@@ -19,9 +19,12 @@
 
 #define NV_HASH CC_SHA256_DIGEST_LENGTH
 static const char EXPORTER_LABEL[] = "EXPORTER-neurovue-send";
-// Handshakes allowed per minute from one address: guessing a 6-digit code needs
-// about a million. Per address, so bare connects from one peer lock out only it.
+// Handshakes allowed per minute from one address, so bare connects from one
+// peer lock out only it, and from all together, so many addresses can't
+// multiply the tries: matching a 6-digit code takes about a million, two
+// weeks at 48 a minute.
 static const int HANDSHAKES_PER_MINUTE = 12;
+static const int HANDSHAKES_PER_MINUTE_ALL = 48;
 // A peer that stalls its handshake or code exchange is dropped after this.
 static const int64_t EXCHANGE_SECONDS = 10;
 // A bridge that moves no bytes either way for this long is closed. Longer than
@@ -362,13 +365,16 @@ uint16_t nv_tls_listen(nv_tls_accept_fn on_accept, void (*release)(void *), void
     nw_listener_set_queue(listener, queue);
     nw_listener_set_new_connection_handler(listener, ^(nw_connection_t connection) {
         NSPredicate *lastMinute = [NSPredicate predicateWithFormat:@"timeIntervalSinceNow > -60"];
+        NSUInteger total = 0;
         for (NSString *peer in recent.allKeys) {
             [recent[peer] filterUsingPredicate:lastMinute];
             if (recent[peer].count == 0) [recent removeObjectForKey:peer];
+            total += recent[peer].count;
         }
         NSString *peer = peerAddress(connection);
         if (!recent[peer]) recent[peer] = [NSMutableArray array];
-        if (recent[peer].count >= HANDSHAKES_PER_MINUTE) return nw_connection_cancel(connection);
+        if (recent[peer].count >= HANDSHAKES_PER_MINUTE || total >= HANDSHAKES_PER_MINUTE_ALL)
+            return nw_connection_cancel(connection);
         [recent[peer] addObject:[NSDate date]];
         dispatch_queue_t accepted = dispatch_queue_create("neurovue.tls.accepted", DISPATCH_QUEUE_SERIAL);
         nw_connection_set_queue(connection, accepted);

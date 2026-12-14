@@ -45,6 +45,8 @@ const UPLOAD_WAIT: Duration = Duration::from_secs(180);
 /// Connections served at once. A sender uses one at a time; the cap bounds
 /// the sockets and file descriptors a flood of peers can take.
 const MAX_CONNECTIONS: usize = 16;
+/// An upload that sends nothing for this long has stalled or gone.
+const UPLOAD_STALL: Duration = Duration::from_secs(30);
 /// What the page can open; checked longest first so .nii.gz isn't read as .gz.
 const EXTENSIONS: [&str; 4] = [".nvb", ".nii.gz", ".nvd", ".nii"];
 
@@ -331,7 +333,10 @@ async fn upload(
 async fn write_body(mut file: tokio::fs::File, body: Body, size: u64) -> Result<(), StatusCode> {
     let mut written: u64 = 0;
     let mut stream = body.into_data_stream();
-    while let Some(chunk) = stream.next().await {
+    while let Some(chunk) = tokio::time::timeout(UPLOAD_STALL, stream.next())
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    {
         let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
         written += chunk.len() as u64;
         if written > size {
@@ -502,6 +507,17 @@ mod tests {
 
         crate::send::send_file(&[address], "iPad", &path, "Mac", |_| true).unwrap();
         assert_eq!(uploads.load(Ordering::SeqCst), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_upload_gives_up() {
+        let dir = std::env::temp_dir().join(format!("nv-receive-{}", random_token().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::fs::File::create(dir.join("x.part")).unwrap();
+        let silent = futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+        let written = write_body(file.into(), Body::from_stream(silent), 10).await;
+        assert_eq!(written, Err(StatusCode::REQUEST_TIMEOUT));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

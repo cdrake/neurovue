@@ -60,6 +60,8 @@ tauri-plugin-opener = "2"
 [dev-dependencies]
 # `ServiceExt::oneshot` drives the axum router in tests without binding a port.
 tower = { version = "0.5", features = ["util"] }
+# Paused time, so timeout tests run at once.
+tokio = { version = "1", features = ["test-util"] }
 
 # The integrated terminal (PTY/shell) is desktop-only: iOS/Android forbid
 # spawning subprocesses, so its dependency is excluded from mobile builds.
