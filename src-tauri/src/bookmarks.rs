@@ -23,6 +23,10 @@ pub const FOLDERS: &str = "folders.json";
 /// and unbalanced repeats leak sandbox extensions until none can be added.
 static STARTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// Serializes the stores' load, update and write: reads run concurrently (an
+/// AFNI .HEAD and .BRIK pair), and an unlocked update loses one bookmark.
+static STORE_UPDATE: Mutex<()> = Mutex::new(());
+
 #[derive(Serialize, Deserialize)]
 struct Bookmark {
     path: String,
@@ -127,6 +131,9 @@ pub fn remember(name: &str, path: &Path) {
         return;
     };
     let data = base64::engine::general_purpose::STANDARD.encode(data.to_vec());
+    let _update = STORE_UPDATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let bookmarks = upsert(load(name), path.to_string_lossy().into_owned(), data);
     if let Ok(json) = serde_json::to_vec(&bookmarks) {
         let _ = std::fs::write(store(name), json);
