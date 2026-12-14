@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { BundleCamera } from '../domain/bundle'
 import type { Backend } from '../domain/desktop'
 import {
@@ -38,92 +38,128 @@ export function PaneViewer({
   onFocus: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [error, setError] = useState<string | null>(null)
 
   // A pane's view is fixed while it is unfocused; the parent keys it by pane, so mount once.
   // biome-ignore lint/correctness/useExhaustiveDependencies: loaded once per pane
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    let nv: NiiVueLike | null = null
-    let cancelled = false
-    let loaded = false
-    void (async () => {
-      const { NiiVue } = await loadNiiVue(backend)
-      if (cancelled) return
-      nv = new NiiVue({
-        backend,
-        isAntiAlias: backend !== 'webgpu',
-        backgroundColor: [0.02, 0.024, 0.018, 1],
-        isResizeCanvas: true,
-        isOrientCubeVisible: true,
-        show3Dcrosshair: false,
-        showRender: 1,
-        sliceType: (
-          VIEW_MODES.find((mode) => mode.id === (viewMode as ViewModeId)) ??
-          VIEW_MODES[VIEW_MODES.length - 1]
-        ).sliceType,
-        loadingText: '',
-      })
-      await nv.attachToCanvas(canvas)
-      if (cancelled) return
-      // One level: a pane does not refine in steps like the stage.
-      await nv.loadVolumes(
-        layers.map((layer, index) => ({
-          url: levelUrl(layer, coarse),
-          name: layer.item.label,
-          colormap: layer.colormap,
-          colormapNegative: layer.colormapNegative ?? '',
-          opacity: layer.opacity,
-          isColorbarVisible: index === 0,
-          ...(layer.calMin !== undefined ? { calMin: layer.calMin } : {}),
-          ...(layer.calMax !== undefined ? { calMax: layer.calMax } : {}),
-        })),
-      )
-      if (cancelled) return
-      // The stage's window (robust range, overlay half-max), so panes match it.
-      await Promise.all(
-        layers.map((layer, index) =>
-          nv?.setVolume?.(
-            index,
-            windowOptionForLayer(layer, nv.volumes?.[index]),
-          ),
-        ),
-      )
-      if (cancelled) return
-      if (camera) {
-        nv.azimuth = camera.azimuth
-        nv.elevation = camera.elevation
-        nv.scaleMultiplier = camera.scaleMultiplier
-        nv.pan2Dxyzmm = Float32Array.from(camera.pan2Dxyzmm)
-      }
-      if (crosshairMm) nv.setCrosshairPos?.(crosshairMm)
-      nv.drawScene()
-      loaded = true
-      onViewer(nv)
-    })()
-      .catch(() => {})
-      // Unmounted mid-load: tear down once the load has stopped, not under it.
-      .finally(() => {
-        if (cancelled && !loaded) nv?.destroy?.()
-      })
-    return () => {
-      cancelled = true
-      onViewer(null)
-      if (loaded) nv?.destroy?.()
-    }
+    return startPane(
+      canvas,
+      { backend, layers, viewMode, camera, crosshairMm, coarse },
+      onViewer,
+      setError,
+    )
   }, [])
 
   return (
     <button
-      aria-label={`Show ${label} on the stage`}
+      aria-label={
+        error
+          ? `${label} couldn't load: ${error}`
+          : `Show ${label} on the stage`
+      }
       className="nv-pane-viewer"
       onClick={onFocus}
       type="button"
     >
       <canvas ref={canvasRef} />
-      <span className="nv-pane-viewer-label">{label}</span>
+      <span className="nv-pane-viewer-label">
+        {error ? `${label} couldn't load: ${error}` : label}
+      </span>
     </button>
   )
+}
+
+type PaneView = {
+  backend: Backend
+  layers: NiivueRenderLayer[]
+  viewMode: string
+  camera: BundleCamera | null
+  crosshairMm: [number, number, number] | null
+  coarse: boolean
+}
+
+/** Loads the pane's view into `canvas`; returns its teardown. */
+export function startPane(
+  canvas: HTMLCanvasElement,
+  { backend, layers, viewMode, camera, crosshairMm, coarse }: PaneView,
+  onViewer: (nv: NiiVueLike | null) => void,
+  onError: (message: string) => void,
+  load = loadNiiVue,
+): () => void {
+  let nv: NiiVueLike | null = null
+  let cancelled = false
+  let loaded = false
+  void (async () => {
+    const { NiiVue } = await load(backend)
+    if (cancelled) return
+    nv = new NiiVue({
+      backend,
+      isAntiAlias: backend !== 'webgpu',
+      backgroundColor: [0.02, 0.024, 0.018, 1],
+      isResizeCanvas: true,
+      isOrientCubeVisible: true,
+      show3Dcrosshair: false,
+      showRender: 1,
+      sliceType: (
+        VIEW_MODES.find((mode) => mode.id === (viewMode as ViewModeId)) ??
+        VIEW_MODES[VIEW_MODES.length - 1]
+      ).sliceType,
+      loadingText: '',
+    })
+    await nv.attachToCanvas(canvas)
+    if (cancelled) return
+    // One level: a pane does not refine in steps like the stage.
+    await nv.loadVolumes(
+      layers.map((layer, index) => ({
+        url: levelUrl(layer, coarse),
+        name: layer.item.label,
+        colormap: layer.colormap,
+        colormapNegative: layer.colormapNegative ?? '',
+        opacity: layer.opacity,
+        isColorbarVisible: index === 0,
+        ...(layer.calMin !== undefined ? { calMin: layer.calMin } : {}),
+        ...(layer.calMax !== undefined ? { calMax: layer.calMax } : {}),
+      })),
+    )
+    if (cancelled) return
+    // The stage's window (robust range, overlay half-max), so panes match it.
+    await Promise.all(
+      layers.map((layer, index) =>
+        nv?.setVolume?.(
+          index,
+          windowOptionForLayer(layer, nv.volumes?.[index]),
+        ),
+      ),
+    )
+    if (cancelled) return
+    if (camera) {
+      nv.azimuth = camera.azimuth
+      nv.elevation = camera.elevation
+      nv.scaleMultiplier = camera.scaleMultiplier
+      nv.pan2Dxyzmm = Float32Array.from(camera.pan2Dxyzmm)
+    }
+    if (crosshairMm) nv.setCrosshairPos?.(crosshairMm)
+    nv.drawScene()
+    loaded = true
+    onViewer(nv)
+  })()
+    .catch((error) => {
+      if (!cancelled)
+        onError(error instanceof Error ? error.message : String(error))
+    })
+    // Failed or unmounted mid-load: tear down once the load has stopped, not under it.
+    // A live NiiVue keeps a window keydown listener, which pins its GPU context.
+    .finally(() => {
+      if (!loaded) nv?.destroy?.()
+    })
+  return () => {
+    cancelled = true
+    onViewer(null)
+    if (loaded) nv?.destroy?.()
+  }
 }
 
 function levelUrl(layer: NiivueRenderLayer, coarse: boolean): string {

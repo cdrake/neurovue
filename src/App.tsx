@@ -1428,6 +1428,9 @@ export function App(): JSX.Element {
       '2d': true,
       '3d': true,
     })
+    // broadcastTo clears what each pane was sent; a frame resends the stage's
+    // current view, so a pane that loaded after the stage moved catches up.
+    stageViewer.drawScene()
     return () => stageViewer.broadcastTo?.()
   }, [paneViewers, stageViewer])
 
