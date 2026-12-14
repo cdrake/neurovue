@@ -421,6 +421,7 @@ export interface NiiVueLike {
   annotationIsEnabled?: boolean
   annotationTool?: string
   clearAnnotations?(): void
+  cancelAnnotationInProgress?(): boolean
   // Measurements and shapes are kept apart by group, so each clears alone.
   annotationActiveGroup?: string
   annotationActiveLabel?: number
@@ -1792,6 +1793,8 @@ export function NiivueStage({
   function clearAnnotationGroup(group: 'measure' | 'shape'): void {
     const nv = nvRef.current
     if (!nv) return
+    // A half-placed contour would otherwise carry its points into the next one.
+    nv.cancelAnnotationInProgress?.()
     for (const annotation of [...(nv.annotations ?? [])]) {
       if (annotation.group === group) nv.removeAnnotation?.(annotation.id)
     }
