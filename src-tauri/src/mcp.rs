@@ -116,7 +116,9 @@ fn status<R: Runtime>(app: &AppHandle<R>) -> McpStatus {
     let state = app.state::<McpState>();
     let preferred_port = preferred_port();
     McpStatus {
-        enabled: is_enabled(app),
+        // A Mac App Store update keeps an `enabled` saved by a build that had
+        // agents; reporting it would connect every window to whatever is on the port.
+        enabled: cfg!(feature = "agents") && is_enabled(app),
         port: match state.port.load(Ordering::SeqCst) {
             0 => preferred_port,
             port => port,
@@ -317,11 +319,12 @@ pub(crate) fn confirm_enable<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// View → Agent Folders…: shows the folders agents may open files from, and
-/// adds one (through the picker, which the sandbox needs) or removes them all.
+/// adds one (through the picker, which the sandbox needs) or resets to the home folder.
 pub(crate) fn edit_folders<R: Runtime>(app: &AppHandle<R>) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
     const ADD: &str = "Add Folder…";
-    const REMOVE_ALL: &str = "Remove All";
+    // An empty list means the home folder, so "Remove All" would widen access.
+    const REMOVE_ALL: &str = "Reset to Home Folder";
     let configured = !prefs(app).roots.is_empty();
     let listed: Vec<String> = allowed_roots(app)
         .iter()

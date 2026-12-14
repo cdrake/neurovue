@@ -186,18 +186,28 @@ async fn open_dataset_path(
     let path = normalize_local_path(&path);
     let server = state.server(window.label());
     tauri::async_runtime::spawn_blocking(move || {
-        let path = Path::new(&path);
-        #[cfg(target_os = "macos")]
-        bookmarks::reopen(bookmarks::RECENTS, path);
-        let opened = open_dataset_at_path(&server, path);
-        #[cfg(target_os = "macos")]
-        if opened.is_ok() {
-            bookmarks::remember(bookmarks::RECENTS, path);
-        }
-        opened
+        with_recent_access(Path::new(&path), |path| open_dataset_at_path(&server, path))
     })
     .await
     .map_err(|error| format!("open_dataset_path: join error: {error}"))?
+}
+
+/// Runs `read` on a path recents may reopen: regains Mac App Store sandbox
+/// access from its bookmark first, and bookmarks it once read, so it reopens
+/// after relaunch. Recents keep the original path (an .nvb, an MGZ), not the
+/// cache copy that opens as the dataset.
+fn with_recent_access<T>(
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    #[cfg(target_os = "macos")]
+    bookmarks::reopen(bookmarks::RECENTS, path);
+    let result = read(path);
+    #[cfg(target_os = "macos")]
+    if result.is_ok() {
+        bookmarks::remember(bookmarks::RECENTS, path);
+    }
+    result
 }
 
 /// The folder to ask the person for before opening `path`, if the Mac App
@@ -673,9 +683,11 @@ fn split_file_body<'a>(
 #[tauri::command]
 async fn read_bundle_manifest(path: String) -> Result<serde_json::Value, String> {
     let path = normalize_local_path(&path);
-    tauri::async_runtime::spawn_blocking(move || volumetric_server::read_bundle(Path::new(&path)))
-        .await
-        .map_err(|error| format!("read_bundle_manifest: join error: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        with_recent_access(Path::new(&path), volumetric_server::read_bundle)
+    })
+    .await
+    .map_err(|error| format!("read_bundle_manifest: join error: {error}"))?
 }
 
 /// Open a NiiVue document (`.nvd`): its embedded volumes become `.nii` files,
@@ -683,9 +695,11 @@ async fn read_bundle_manifest(path: String) -> Result<serde_json::Value, String>
 #[tauri::command]
 async fn read_document_manifest(path: String) -> Result<serde_json::Value, String> {
     let path = normalize_local_path(&path);
-    tauri::async_runtime::spawn_blocking(move || volumetric_server::read_document(Path::new(&path)))
-        .await
-        .map_err(|error| format!("read_document_manifest: join error: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        with_recent_access(Path::new(&path), volumetric_server::read_document)
+    })
+    .await
+    .map_err(|error| format!("read_document_manifest: join error: {error}"))?
 }
 
 /// The raw bytes of a saved mask, to paint over again.
@@ -716,9 +730,11 @@ async fn read_mesh_file(path: String) -> Result<tauri::ipc::Response, String> {
 async fn read_volume_file(path: String) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = normalize_local_path(&path);
-        std::fs::read(&path)
-            .map(tauri::ipc::Response::new)
-            .map_err(|error| format!("Couldn't read {path}: {error}"))
+        with_recent_access(Path::new(&path), |path| {
+            std::fs::read(path)
+                .map(tauri::ipc::Response::new)
+                .map_err(|error| format!("Couldn't read {}: {error}", path.display()))
+        })
     })
     .await
     .map_err(|error| format!("read_volume_file: join error: {error}"))?
