@@ -448,6 +448,7 @@ async fn send_view_to_device(
             &send::device_name(),
             |code| {
                 let _ = on_offered.send(code.to_string());
+                send::confirm_code(window.app_handle(), &target.name, code)
             },
         )?;
         Ok(ExportBundleResult {
@@ -518,6 +519,7 @@ async fn send_drawing_to_device(
             &send::device_name(),
             |code| {
                 let _ = tauri::Emitter::emit_to(&window, window.label(), SEND_CODE_EVENT, code);
+                send::confirm_code(window.app_handle(), &target.name, code)
             },
         );
         let _ = std::fs::remove_file(&dest);
