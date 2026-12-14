@@ -262,12 +262,24 @@ export async function resolveServerUrl(): Promise<string> {
 // Generous because the first manifest of a large BIDS dataset is built on demand.
 export const SERVER_REQUEST_TIMEOUT_MS = 30_000
 
+/** AbortSignal.timeout, which WebKit lacks before Safari 16 (iOS 15, macOS 10.15 WebView). */
+export function timeoutSignal(ms: number): AbortSignal {
+  if ('timeout' in AbortSignal) return AbortSignal.timeout(ms)
+  const controller = new AbortController()
+  setTimeout(
+    () =>
+      controller.abort(new DOMException('signal timed out', 'TimeoutError')),
+    ms,
+  )
+  return controller.signal
+}
+
 export async function fetchDesktopManifest(
   serverUrl: string,
 ): Promise<DesktopManifest> {
   const response = await fetch(
     `${trimTrailingSlash(serverUrl)}/iiif/desktop/neuro/manifest`,
-    { signal: AbortSignal.timeout(SERVER_REQUEST_TIMEOUT_MS) },
+    { signal: timeoutSignal(SERVER_REQUEST_TIMEOUT_MS) },
   )
   if (!response.ok) {
     throw new Error(
@@ -321,7 +333,7 @@ export async function fetchDesktopManifestVersion(
 ): Promise<string> {
   const response = await fetch(
     `${trimTrailingSlash(serverUrl)}/iiif/desktop/neuro/version`,
-    { signal: AbortSignal.timeout(SERVER_REQUEST_TIMEOUT_MS) },
+    { signal: timeoutSignal(SERVER_REQUEST_TIMEOUT_MS) },
   )
   if (!response.ok) {
     throw new Error(
@@ -336,7 +348,7 @@ export async function fetchVolumeMetadata(
   item: DesktopItem,
 ): Promise<VolumeMetadata> {
   const response = await fetch(item.metadata, {
-    signal: AbortSignal.timeout(SERVER_REQUEST_TIMEOUT_MS),
+    signal: timeoutSignal(SERVER_REQUEST_TIMEOUT_MS),
   })
   if (!response.ok) {
     throw new Error(

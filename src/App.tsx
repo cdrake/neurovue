@@ -167,6 +167,7 @@ import {
   openOverlayVolume,
   resolveRuntimeCapabilities,
   SERVER_REQUEST_TIMEOUT_MS,
+  timeoutSignal,
   truncationNotice,
   volumeCountLabel,
 } from './domain/desktop'
@@ -2282,7 +2283,7 @@ export function App(): JSX.Element {
       // opened slide through if that second fetch ever matters.
       setStatus(`Reaching ${host}…`)
       try {
-        const probe = await openSlideUrl(slide.url, AbortSignal.timeout(30_000))
+        const probe = await openSlideUrl(slide.url, timeoutSignal(30_000))
         probe.dispose()
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
@@ -5916,7 +5917,7 @@ async function savePatch(
       // Under NeuroFlow the server writes review.state.json from it.
       view,
     }),
-    signal: AbortSignal.timeout(SERVER_REQUEST_TIMEOUT_MS),
+    signal: timeoutSignal(SERVER_REQUEST_TIMEOUT_MS),
   })
   if (!response.ok) {
     throw new Error(
