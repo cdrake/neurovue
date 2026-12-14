@@ -57,3 +57,14 @@ test('supersededRunOverlays keeps an earlier output the rerun failed to load', (
   ).toEqual(['a2'])
   expect(supersededRunOverlays(runs, 'bet:/sub-01', new Map())).toEqual([])
 })
+
+test('supersededRunOverlays drops each earlier output when two outputs share a file', () => {
+  const runs = { a1: run('a', 'mask'), shared: run('b', 'brain') }
+  // The rerun wrote mask and brain to one path, so both loaded as one overlay.
+  expect(
+    supersededRunOverlays(runs, 'bet:/sub-01', [
+      ['shared', 'mask'],
+      ['shared', 'brain'],
+    ]),
+  ).toEqual(['a1'])
+})

@@ -1122,7 +1122,7 @@ export function App(): JSX.Element {
   ): Promise<string[]> {
     if (!isShown) return []
     const reveal: string[] = []
-    const loaded = new Map<string, string>()
+    const loaded: Array<[id: string, output: string]> = []
     for (const { path, type, output } of outputArtifacts(structured)) {
       // Only masks/label maps overlay cleanly; a colour-mapped intensity volume over the base bands like ringing.
       const isMask = type === 'neuro:mask'
@@ -1143,7 +1143,7 @@ export function App(): JSX.Element {
           }))
         }
         setNeuroflowRuns((runs) => ({ ...runs, [id]: { ...tag, output } }))
-        loaded.set(id, output)
+        loaded.push([id, output])
       } catch (error) {
         setStatus(String(error))
         reveal.push(path)

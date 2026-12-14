@@ -11,17 +11,23 @@ export type RunTag = {
 export type OverlayRun = RunTag & { output: string }
 
 /** Overlay ids an earlier run with `source` left for an output the latest run loaded again.
- *  `loaded` maps the latest run's overlay ids to their outputs; an output that failed keeps its earlier overlay. */
+ *  `loaded` pairs each overlay the latest run loaded with its output; an output that failed keeps
+ *  its earlier overlay. Pairs, not a map: two outputs of one file share an overlay id. */
 export function supersededRunOverlays(
   runs: Record<string, OverlayRun>,
   source: string,
-  loaded: ReadonlyMap<string, string>,
+  loaded: Iterable<readonly [id: string, output: string]>,
 ): string[] {
-  const reloaded = new Set(loaded.values())
+  const loadedIds = new Set<string>()
+  const reloaded = new Set<string>()
+  for (const [id, output] of loaded) {
+    loadedIds.add(id)
+    reloaded.add(output)
+  }
   return Object.keys(runs).filter(
     (id) =>
       runs[id].source === source &&
-      !loaded.has(id) &&
+      !loadedIds.has(id) &&
       reloaded.has(runs[id].output),
   )
 }
