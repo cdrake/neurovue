@@ -199,6 +199,7 @@ import {
 import { onFilesOpened, takeOpenedFile } from './domain/openedFiles'
 import {
   groupOverlaysByRun,
+  type OverlayRun,
   type RunTag,
   supersededRunOverlays,
 } from './domain/overlayRuns'
@@ -618,7 +619,9 @@ export function App(): JSX.Element {
   // The Operations button bumps this to open Pipelines with "Selected only".
   const [preferSelected, setPreferSelected] = useState(0)
   // Overlay item id -> the pipeline run that produced it; App state only.
-  const [neuroflowRuns, setNeuroflowRuns] = useState<Record<string, RunTag>>({})
+  const [neuroflowRuns, setNeuroflowRuns] = useState<
+    Record<string, OverlayRun>
+  >({})
   useEffect(() => {
     void isAvailable().then(setHasPipelines)
   }, [])
@@ -1119,8 +1122,8 @@ export function App(): JSX.Element {
   ): Promise<string[]> {
     if (!isShown) return []
     const reveal: string[] = []
-    const loaded = new Set<string>()
-    for (const { path, type } of outputArtifacts(structured)) {
+    const loaded = new Map<string, string>()
+    for (const { path, type, output } of outputArtifacts(structured)) {
       // Only masks/label maps overlay cleanly; a colour-mapped intensity volume over the base bands like ringing.
       const isMask = type === 'neuro:mask'
       if (!isNifti(path) || !(isMask || type === 'neuro:label-map')) {
@@ -1139,14 +1142,15 @@ export function App(): JSX.Element {
             },
           }))
         }
-        setNeuroflowRuns((runs) => ({ ...runs, [id]: tag }))
-        loaded.add(id)
+        setNeuroflowRuns((runs) => ({ ...runs, [id]: { ...tag, output } }))
+        loaded.set(id, output)
       } catch (error) {
         setStatus(String(error))
         reveal.push(path)
       }
     }
-    // A rerun of the same workflow on the same target replaces its overlays (#67).
+    // A rerun of the same workflow on the same target replaces its overlays (#67),
+    // output by output, so one that failed this time keeps its earlier result.
     const superseded = supersededRunOverlays(neuroflowRuns, tag.source, loaded)
     if (superseded.length > 0) {
       setOverlayIds((current) => {

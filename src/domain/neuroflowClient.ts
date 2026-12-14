@@ -191,10 +191,18 @@ const isArtifactDescriptor = (v: unknown): v is ArtifactDescriptor =>
   typeof (v as ArtifactDescriptor).path === 'string' &&
   typeof (v as ArtifactDescriptor).uri === 'string'
 
-export function outputArtifacts(s: RunStructured): ArtifactDescriptor[] {
+/** Every artifact of the run. `output` (output name and index in it) names its slot, the same in a rerun. */
+export function outputArtifacts(
+  s: RunStructured,
+): Array<ArtifactDescriptor & { output: string }> {
   const walk = (v: unknown): ArtifactDescriptor[] =>
     Array.isArray(v) ? v.flatMap(walk) : isArtifactDescriptor(v) ? [v] : []
-  return Object.values(s.outputs).flatMap(walk)
+  return Object.entries(s.outputs).flatMap(([name, value]) =>
+    walk(value).map((artifact, index) => ({
+      ...artifact,
+      output: `${name}#${index}`,
+    })),
+  )
 }
 
 /** Each distinct step tool's document, keyed by the step's ref (the diagram matches a versioned ref only exactly). A tool that fails to describe is left out. */

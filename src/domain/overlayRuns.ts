@@ -7,14 +7,22 @@ export type RunTag = {
   source: string
 }
 
-/** Overlay ids an earlier run with `source` left that the latest run (`kept`) didn't reproduce. */
+/** A run's tag on one of its overlays, with the run output the overlay shows. */
+export type OverlayRun = RunTag & { output: string }
+
+/** Overlay ids an earlier run with `source` left for an output the latest run loaded again.
+ *  `loaded` maps the latest run's overlay ids to their outputs; an output that failed keeps its earlier overlay. */
 export function supersededRunOverlays(
-  runs: Record<string, RunTag>,
+  runs: Record<string, OverlayRun>,
   source: string,
-  kept: ReadonlySet<string>,
+  loaded: ReadonlyMap<string, string>,
 ): string[] {
+  const reloaded = new Set(loaded.values())
   return Object.keys(runs).filter(
-    (id) => runs[id].source === source && !kept.has(id),
+    (id) =>
+      runs[id].source === source &&
+      !loaded.has(id) &&
+      reloaded.has(runs[id].output),
   )
 }
 
