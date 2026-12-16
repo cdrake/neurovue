@@ -22,9 +22,9 @@
   },
   "dependencies": {
     "@medview/neuroflow-react": "^0.3.0",
-    "@niivue/niivue": "1.0.0-rc.291",
-    "@niivue/nv-ext-tile": "1.0.0-rc.202",
-    "@niivue/nv-mcp": "1.0.0-rc.292",
+    "@niivue/niivue": "1.0.0-rc.292",
+    "@niivue/nv-ext-tile": "1.0.0-rc.203",
+    "@niivue/nv-mcp": "1.0.0-rc.293",
     "@niivue/uikit": "1.0.0-rc.256",
     "@tauri-apps/api": "~2.11.0",
     "@tauri-apps/plugin-dialog": "~2.7.1",
