@@ -422,6 +422,7 @@ export class StageControls implements OverlayRenderer {
     width: number,
     height: number,
     frame: OverlayFrame,
+    trimmed = false,
   ): void {
     const buttons: ButtonSpec[] = []
     const segmenteds: SegmentedSpec[] = []
@@ -557,6 +558,11 @@ export class StageControls implements OverlayRenderer {
       }
     }
     if (!shown) row.length = 0
+    // A short pane with the palette up keeps only the active tool's buttons.
+    const activeGroup = row.findIndex(
+      (spec) => spec.id === (draw?.active ? 'draw' : 'shapes'),
+    )
+    if (trimmed) row.splice(0, Math.max(activeGroup, 0))
     row.unshift(
       this.toolButton('tools', 'Tools', true, {
         on: shown && !this.paletteFolded,
@@ -972,6 +978,10 @@ export class StageControls implements OverlayRenderer {
     }
     this.paletteCrowds =
       size !== null && stackBottom + ROW_GAP + size.reach > floor - size.height
+    if (this.paletteCrowds && !trimmed) {
+      this.layout(state, width, height, frame, true)
+      return
+    }
     if (clip) {
       const total = Math.max(
         160,
