@@ -9,10 +9,22 @@ export function isTauri(): boolean {
 // itself), so it is safe to resend; give the restart up to ~30 s.
 const RESTART_RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 8000, 8000]
 
+// Desktop-only commands the page sends on every load (the native menu bar, the
+// agent server). neurovue-web would answer each with a 400, so reject here
+// with the same message instead: no request, and no error in the console.
+const DESKTOP_ONLY_COMMANDS = new Set([
+  'set_recent_menu',
+  'set_express_menu_label',
+  'mcp_status',
+])
+
 export async function invoke<T>(
   command: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
+  if (DESKTOP_ONLY_COMMANDS.has(command)) {
+    throw `${command} isn't available in the web version.`
+  }
   const body = JSON.stringify(args)
   let response: Response
   for (let attempt = 0; ; attempt++) {
