@@ -4,8 +4,12 @@ import type { StageControlsState } from './stageControls'
 
 // A phone: coarse pointer, so 44 px controls.
 globalThis.matchMedia = (() => ({ matches: true })) as never
-// Imported after: COARSE_POINTER is read at load.
-const { StageControls } = await import('./stageControls')
+// Imported after: COARSE_POINTER is read at load. Its own copy, since another
+// test file may have loaded the module with a fine pointer.
+const coarseModule = './stageControls?coarse'
+const { StageControls, TappableSliderOverlay } = (await import(
+  coarseModule
+)) as typeof import('./stageControls')
 
 type Spec = {
   x: number
@@ -287,6 +291,20 @@ test("a short pane's Hide folds only the palette, leaving the tool row", () => {
   expect(buttons.ids).toContain('draw')
 })
 
+test("a landscape phone's palette clears the tool row, which keeps only the active tool", () => {
+  const { controls, buttons, palette } = drawingStage()
+  controls.drawOverlay({
+    bounds: { width: 750, height: 300 },
+    dpr: 1,
+  } as OverlayFrame)
+  expect(buttons.ids).not.toContain('magnify')
+  expect(buttons.ids).toEqual(expect.arrayContaining(['tools', 'draw', 'send']))
+  const rowBottom = Math.max(
+    ...buttons.ids.map((id) => (buttons.getLayout(id)?.y ?? 0) + 44),
+  )
+  expect(palette.getLayout()?.y ?? 0).toBeGreaterThan(rowBottom)
+})
+
 test('a tall pane keeps Hide folding everything', () => {
   const { controls, buttons, palette, tap } = drawingStage()
   const frame = { bounds: { width: 375, height: 700 }, dpr: 1 }
@@ -310,7 +328,6 @@ test('a palette pick lets go of the arrow keys', () => {
 })
 
 test('a slider reports a tap but not a drag', async () => {
-  const { TappableSliderOverlay } = await import('./stageControls')
   const font = {
     metrics: {
       distanceRange: 4,
