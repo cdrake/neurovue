@@ -656,6 +656,7 @@ const SHAPE_TOOLS = [
   { id: 'ellipse', label: 'Ellipse' },
   { id: 'arrow', label: 'Arrow' },
   { id: 'spline', label: 'Spline' },
+  { id: 'bezier', label: 'Pen' },
   { id: 'livewire', label: 'Livewire' },
   { id: 'text', label: 'Text' },
 ] as const
