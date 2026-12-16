@@ -10,6 +10,7 @@ const AREA_TOOLS: ReadonlySet<string> = new Set([
   'rectangle',
   'ellipse',
   'spline',
+  'bezier',
   'livewire',
 ])
 

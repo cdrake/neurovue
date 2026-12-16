@@ -142,6 +142,7 @@ const TOOL_LOOKS: Record<string, ToolLook> = {
   ellipse: 'ellipse',
   arrow: 'arrow',
   spline: 'spline',
+  bezier: 'bezier',
   livewire: 'livewire',
   text: 'text',
 }

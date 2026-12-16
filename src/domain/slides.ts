@@ -1,9 +1,9 @@
 import {
-  DziSource,
   NVSlide,
   type NVSlideScreen,
   type NVSlideViewport,
 } from '@niivue/niivue'
+import { DziSource } from '@niivue/nv-ext-tile/url'
 
 // 2D OME-Zarr microscopy stores mirrored on Hugging Face at a pinned commit
 // (the same set as niivue's demo-ext-tile); each store states its own credit.
