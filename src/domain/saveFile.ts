@@ -83,6 +83,27 @@ export async function pickNifti(title: string): Promise<File | null> {
   return readMaskFile(path)
 }
 
+/** Picks an SVG and reads its text, as `pickNifti` picks. Null if cancelled. */
+export async function pickSVG(title: string): Promise<string | null> {
+  if (!isTauri()) {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.svg,image/svg+xml'
+    const file = await new Promise<File | null>((resolve) => {
+      input.onchange = () => resolve(input.files?.[0] ?? null)
+      input.oncancel = () => resolve(null)
+      input.click()
+    })
+    return file ? file.text() : null
+  }
+  const path = await open({
+    title,
+    filters: [{ name: 'SVG', extensions: ['svg'] }],
+  })
+  if (typeof path !== 'string') return null
+  return invoke<string>('read_svg_file', { path })
+}
+
 /** A NIfTI mask on disk as a File for NiiVue's `loadDrawing`. */
 export async function readMaskFile(path: string): Promise<File> {
   const bytes = await invoke<ArrayBuffer>('read_mask_file', { path })
