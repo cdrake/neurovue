@@ -259,6 +259,7 @@ export interface StageControlsActions {
   clearDrawing(): void
   send(): void
   exportSVG(): void
+  importSVG(): void
   saveMask(): void
   loadMask(): void
   interpolate(): void
@@ -513,6 +514,13 @@ export class StageControls implements OverlayRenderer {
             click: () => this.actions?.clearShapes(),
           }),
         )
+        if (state.canExport) {
+          row.push(
+            this.toolButton('import-svg', 'Import SVG', true, {
+              click: () => this.actions?.importSVG(),
+            }),
+          )
+        }
       }
     }
     const { draw } = state

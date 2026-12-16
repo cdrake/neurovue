@@ -120,6 +120,8 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
         button('shape-redo', 'Redo shape', true),
         button('clear-shapes', 'Clear shapes', true),
       )
+      if (state.canExport)
+        controls.push(button('import-svg', 'Import SVG', true))
     }
   }
   if (draw) {
@@ -341,6 +343,7 @@ const PRESS: Record<string, keyof StageControlsActions> = {
   'save-mask': 'saveMask',
   'load-mask': 'loadMask',
   'export-svg': 'exportSVG',
+  'import-svg': 'importSVG',
   send: 'send',
 }
 

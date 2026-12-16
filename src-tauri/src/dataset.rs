@@ -141,6 +141,23 @@ pub fn read_mask_bytes(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|error| format!("Couldn't read {}: {error}", path.display()))
 }
 
+/// An SVG to import as shapes. Capped: the page parses it in memory.
+pub fn read_svg_text(path: &str) -> Result<String, String> {
+    const MAX_SVG_BYTES: u64 = 20 * 1024 * 1024;
+    let path = PathBuf::from(normalize_local_path(path));
+    if !path.to_string_lossy().to_ascii_lowercase().ends_with(".svg") {
+        return Err(format!("{} is not an SVG.", path.display()));
+    }
+    let size = std::fs::metadata(&path)
+        .map_err(|error| format!("Couldn't read {}: {error}", path.display()))?
+        .len();
+    if size > MAX_SVG_BYTES {
+        return Err(format!("{} is too large to import.", path.display()));
+    }
+    std::fs::read_to_string(&path)
+        .map_err(|error| format!("Couldn't read {}: {error}", path.display()))
+}
+
 pub fn open_dataset_at_path(
     server: &volumetric_server::ServerHandle,
     root: &Path,

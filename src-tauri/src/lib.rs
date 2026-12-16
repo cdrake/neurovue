@@ -714,6 +714,13 @@ async fn read_mask_file(path: String) -> Result<tauri::ipc::Response, String> {
     .map_err(|error| format!("read_mask_file: join error: {error}"))?
 }
 
+#[tauri::command]
+async fn read_svg_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_svg_text(&path))
+        .await
+        .map_err(|error| format!("read_svg_file: join error: {error}"))?
+}
+
 /// The raw bytes of a surface mesh. Meshes skip the volume server: the viewer
 /// hands the bytes straight to NiiVue, which parses the format itself.
 #[tauri::command]
@@ -1172,6 +1179,7 @@ pub fn run() {
             read_volume_file,
             write_converted_volume,
             read_mask_file,
+            read_svg_file,
             export_dataset_bundle,
             write_file,
             stage_bundle_part,
@@ -1245,6 +1253,7 @@ pub fn run() {
         read_volume_file,
         write_converted_volume,
         read_mask_file,
+        read_svg_file,
         export_dataset_bundle,
         write_file,
         stage_bundle_part,

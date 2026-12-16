@@ -61,7 +61,7 @@ import {
 import { FIT_2D, primaryDragMode2D, tipShowsAfter } from '../domain/panZoom2D'
 import { listenToPencil, pencilFeedback } from '../domain/pencil'
 import { attachPointLabels } from '../domain/pointLabels'
-import { gzip, pickNifti, saveFile } from '../domain/saveFile'
+import { gzip, pickNifti, pickSVG, saveFile } from '../domain/saveFile'
 import {
   matchingShadingPreset,
   type RenderShading,
@@ -85,6 +85,7 @@ import {
   PLANES as SLICE_PLANES,
   sliceIndexAt,
 } from '../domain/svgExport'
+import { svgPolygons } from '../domain/svgImport'
 import { loadUIKitFont } from '../domain/uikitLayer'
 import { isEditableTarget } from './ControlsHelp'
 import { ShapeLabelMenu } from './ShapeLabelMenu'
@@ -446,6 +447,7 @@ export interface NiiVueLike {
     added: readonly VectorAnnotation[],
     isUndoable?: boolean,
   ): void
+  placeAnnotation?(annotation: VectorAnnotation): VectorAnnotation
   removeAnnotation?(id: string): void
   annotationUndo?(): void
   annotationRedo?(): void
@@ -1865,6 +1867,38 @@ export function NiivueStage({
     })
   }
 
+  // An SVG's closed shapes onto this slice in the pen's colour, as one undo
+  // step. Export SVG's own files land where they were drawn.
+  async function importSVG(): Promise<void> {
+    clearMaskError()
+    try {
+      const sliceType = currentSliceType
+      if (!location || !isPlaneSliceType(sliceType)) return
+      const svg = await pickSVG('Import SVG')
+      const nv = nvRef.current
+      if (svg === null || !nv?.replaceAnnotations) return
+      const { u, h, depth } = SLICE_PLANES[sliceType]
+      const shapes = svgPolygons(svg, { x: location.mm[u], y: location.mm[h] })
+      if (shapes.length === 0)
+        throw new Error('That SVG has no closed shapes to import.')
+      const added = shapes.map((polygons) => {
+        const annotation: VectorAnnotation = {
+          id: crypto.randomUUID(),
+          label: penValue,
+          group: 'shape',
+          sliceType,
+          slicePosition: location.mm[depth],
+          polygons,
+          style: { ...penStyle(penValue), strokeWidth: 2 },
+        }
+        return nv.placeAnnotation?.(annotation) ?? annotation
+      })
+      nv.replaceAnnotations([], added, true)
+    } catch (error) {
+      showMaskError(error)
+    }
+  }
+
   // A saved mask back into the draw layer, to keep painting it.
   // The mask error clears itself: it sits over the draw tools.
   function clearMaskError(): void {
@@ -1888,10 +1922,14 @@ export function NiivueStage({
       }
       setHasDrawing(true)
     } catch (error) {
-      setIsStatusError(true)
-      setStatus(error instanceof Error ? error.message : String(error))
-      maskErrorTimerRef.current = setTimeout(clearMaskError, 6000)
+      showMaskError(error)
     }
+  }
+
+  function showMaskError(error: unknown): void {
+    setIsStatusError(true)
+    setStatus(error instanceof Error ? error.message : String(error))
+    maskErrorTimerRef.current = setTimeout(clearMaskError, 6000)
   }
 
   // Go-to: move the crosshair to a requested RAS+ mm position. A fresh
@@ -2663,6 +2701,7 @@ export function NiivueStage({
     clearDrawing,
     send: () => void sendDrawing(),
     exportSVG: () => void exportSVG().catch(console.error),
+    importSVG: () => void importSVG(),
     saveMask: () => void saveMask().catch(console.error),
     loadMask: () => void loadMask(),
     interpolate: interpolateDrawing,
