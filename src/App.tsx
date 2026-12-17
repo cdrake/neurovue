@@ -72,6 +72,7 @@ import { Acknowledgements } from './components/Acknowledgements'
 import { AgentSetupHelp } from './components/AgentSetupHelp'
 import {
   ControlsHelp,
+  isEditableTarget,
   useControlsHelpKey,
   WheelBadge,
 } from './components/ControlsHelp'
@@ -177,6 +178,7 @@ import {
   needsConversion,
   onFilesDropped,
   planDrop,
+  savePastedFile,
 } from './domain/droppedFiles'
 import {
   currentLayoutTier,
@@ -2232,6 +2234,54 @@ export function App(): JSX.Element {
     () => onFilesDropped((paths) => void openDroppedRef.current(paths)),
     [],
   )
+
+  // Files pasted on the window (copied in Finder, or a screenshot) open like
+  // drops. The server opens paths, so they go through the cache first.
+  async function openPasted(files: File[]): Promise<void> {
+    try {
+      await openDropped(await Promise.all(files.map(savePastedFile)))
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), 'error')
+    }
+  }
+  const openPastedRef = useRef(openPasted)
+  openPastedRef.current = openPasted
+  useEffect(() => {
+    if (!isTauri()) return
+    function onPaste(event: ClipboardEvent): void {
+      const files = [...(event.clipboardData?.files ?? [])]
+      if (files.length === 0 || isEditableTarget(event.target)) return
+      event.preventDefault()
+      void openPastedRef.current(files)
+    }
+    // iOS WebKit fires no paste event unless a text field has focus, so Cmd+V
+    // on an iPad keyboard reads the clipboard itself (iOS asks to allow it).
+    function onKeyDown(event: KeyboardEvent): void {
+      if (!event.metaKey || event.key !== 'v' || isEditableTarget(event.target))
+        return
+      navigator.clipboard.read().then(
+        async (items) => {
+          const files: File[] = []
+          for (const item of items) {
+            const type = item.types.find((t) => /^image\/(png|jpeg)$/.test(t))
+            if (type)
+              files.push(
+                new File([await item.getType(type)], `image.${type.slice(6)}`),
+              )
+          }
+          if (files.length > 0) void openPastedRef.current(files)
+        },
+        () => {}, // declined at the iOS prompt
+      )
+    }
+    const mobile = isAppleMobile()
+    window.addEventListener('paste', onPaste)
+    if (mobile) window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('paste', onPaste)
+      if (mobile) window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
 
   /** Re-open a bundle straight from recents, skipping the file dialog. */
   async function importBundleFromPath(path: string): Promise<boolean> {

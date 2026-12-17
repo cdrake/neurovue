@@ -1800,6 +1800,7 @@ export function NiivueStage({
     function onPaste(event: ClipboardEvent): void {
       if (isEditableTarget(event.target)) return
       const data = event.clipboardData
+      if (data?.files.length) return // App opens pasted files
       const svg = pastedSVG(
         data?.getData('image/svg+xml') || data?.getData('text/plain') || '',
       )

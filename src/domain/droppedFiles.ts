@@ -115,6 +115,15 @@ export function onFilesDropped(onDrop: (paths: string[]) => void): () => void {
   }
 }
 
+/** Saves a pasted file (a Finder copy or a screenshot) in the cache so it
+ *  opens like a drop; returns its path. The prefix keeps repeat pastes of
+ *  one name (every screenshot is image.png) from overwriting an open one. */
+export async function savePastedFile(file: File): Promise<string> {
+  const name = `${crypto.randomUUID().slice(0, 8)}-${file.name}`
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  return invoke<string>('write_converted_volume', writeFileBody(name, bytes))
+}
+
 async function readFile(path: string): Promise<File> {
   const bytes = await invoke<ArrayBuffer>('read_volume_file', { path })
   return new File([bytes], fileName(path))
