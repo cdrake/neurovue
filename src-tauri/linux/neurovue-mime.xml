@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- .nvb is a zip; without this glob it resolves to application/zip and opens in the archive manager. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-neurovue-bundle">
+    <comment>NeuroVue bundle</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.nvb" weight="80"/>
+    <icon name="neurovue"/>
+  </mime-type>
+</mime-info>

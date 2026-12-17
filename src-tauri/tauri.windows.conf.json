@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["nvb"],
+        "name": "NeuroVue bundle",
+        "description": "NeuroVue bundle",
+        "role": "Editor",
+        "mimeType": "application/x-neurovue-bundle"
+      }
+    ]
+  }
+}

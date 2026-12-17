@@ -511,6 +511,8 @@ export function formatBundleBytes(bytes: number): string {
 function sanitizeBundleName(name: string): string {
   const cleaned = name
     .trim()
+    // A dataset named after its file would otherwise save as mni152.nii.gz.nvb.
+    .replace(/\.(nii(\.gz)?|mg[hz]|nrrd|nvd|nvb)$/i, '')
     .replace(/[^\w.-]+/g, '-')
     .replace(/^-+|-+$/g, '')
   return cleaned || 'neurovue-bundle'
