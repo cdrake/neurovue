@@ -4743,6 +4743,9 @@ function WindowControl({
     setMaxText(windowMax === undefined ? '' : String(windowMax))
   }, [windowMin, windowMax])
 
+  // Text inputs, not type="number": WebKit empties a number input on a paste
+  // with a non-breaking space (common when copying from a page), while Number()
+  // below ignores it like other whitespace. inputMode keeps the keypad.
   // Commit whenever either field changes, reading both current values from
   // state (no stale closure across the two inputs). For the threshold variant a
   // blank Max means "up to the auto top", so fall back to the resolved max
@@ -4785,7 +4788,7 @@ function WindowControl({
             inputMode="decimal"
             onChange={(event) => setMinText(event.target.value)}
             placeholder={minPlaceholder}
-            type="number"
+            type="text"
             value={minText}
           />
         </label>
@@ -4798,7 +4801,7 @@ function WindowControl({
             inputMode="decimal"
             onChange={(event) => setMaxText(event.target.value)}
             placeholder={maxPlaceholder}
-            type="number"
+            type="text"
             value={maxText}
           />
         </label>
@@ -5004,7 +5007,9 @@ function CrosshairPanel({
               onKeyDown={(event) => {
                 if (event.key === 'Enter') handleGo()
               }}
-              type="number"
+              // Text, like the window fields: a pasted non-breaking space
+              // empties a number input; `parsed` ignores it.
+              type="text"
               value={[x, y, z][index]}
             />
           </label>
