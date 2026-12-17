@@ -1105,6 +1105,16 @@ pub fn run() {
                 )])),
                 sample_path,
             });
+            // Windows and Linux open an associated file (a double-clicked .nvb)
+            // by launching the app with its path; macOS sends RunEvent::Opened.
+            #[cfg(any(windows, target_os = "linux"))]
+            opened::receive_paths(
+                app.handle(),
+                std::env::args()
+                    .skip(1)
+                    .filter(|arg| std::path::Path::new(arg).is_file())
+                    .collect(),
+            );
             #[cfg(all(desktop, feature = "agents"))]
             mcp::start_if_enabled(app.handle());
             // The iPad listens for Send to iPad from a Mac, and the Mac for

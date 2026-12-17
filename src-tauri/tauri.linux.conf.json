@@ -1,5 +1,28 @@
 {
   "bundle": {
-    "targets": ["deb", "rpm"]
+    "targets": ["deb", "rpm"],
+    "fileAssociations": [
+      {
+        "ext": ["nvb"],
+        "name": "NeuroVue bundle",
+        "description": "NeuroVue bundle",
+        "role": "Editor",
+        "mimeType": "application/x-neurovue-bundle"
+      }
+    ],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/neurovue.desktop",
+        "files": {
+          "/usr/share/mime/packages/neurovue.xml": "linux/neurovue-mime.xml"
+        }
+      },
+      "rpm": {
+        "desktopTemplate": "linux/neurovue.desktop",
+        "files": {
+          "/usr/share/mime/packages/neurovue.xml": "linux/neurovue-mime.xml"
+        }
+      }
+    }
   }
 }
