@@ -51,7 +51,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.2.14
+        CFBundleShortVersionString: 0.2.15
         CFBundleVersion: "4"
         ITSAppUsesNonExemptEncryption: false
     entitlements:
