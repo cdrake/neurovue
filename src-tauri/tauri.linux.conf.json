@@ -14,13 +14,15 @@
       "deb": {
         "desktopTemplate": "linux/neurovue.desktop",
         "files": {
-          "/usr/share/mime/packages/neurovue.xml": "linux/neurovue-mime.xml"
+          "/usr/share/mime/packages/neurovue.xml": "linux/neurovue-mime.xml",
+          "/usr/share/thumbnailers/neurovue.thumbnailer": "linux/neurovue.thumbnailer"
         }
       },
       "rpm": {
         "desktopTemplate": "linux/neurovue.desktop",
         "files": {
-          "/usr/share/mime/packages/neurovue.xml": "linux/neurovue-mime.xml"
+          "/usr/share/mime/packages/neurovue.xml": "linux/neurovue-mime.xml",
+          "/usr/share/thumbnailers/neurovue.thumbnailer": "linux/neurovue.thumbnailer"
         }
       }
     }

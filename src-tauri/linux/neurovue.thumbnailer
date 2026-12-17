@@ -1,0 +1,8 @@
+# Files shows a bundle's saved view, as Quick Look does on macOS. A plain icon
+# can't win: GTK takes the icon theme's generic file icon over an app's.
+# shortcut: shows the first view's thumbnail, not the start view's; read
+# manifest.json if decks start elsewhere.
+[Thumbnailer Entry]
+TryExec=unzip
+Exec=sh -c 'unzip -p "$0" "$(unzip -Z1 "$0" "thumbs/*.png" | head -n1)" > "$1"' %i %o
+MimeType=application/x-neurovue-bundle;
