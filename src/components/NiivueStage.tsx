@@ -85,7 +85,7 @@ import {
   PLANES as SLICE_PLANES,
   sliceIndexAt,
 } from '../domain/svgExport'
-import { svgPolygons } from '../domain/svgImport'
+import { pastedSVG, svgPolygons } from '../domain/svgImport'
 import { loadUIKitFont } from '../domain/uikitLayer'
 import { isEditableTarget } from './ControlsHelp'
 import { ShapeLabelMenu } from './ShapeLabelMenu'
@@ -1793,6 +1793,24 @@ export function NiivueStage({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [isAnnotating])
 
+  // Pasting SVG markup or path data places it like Import SVG; text fields keep their paste.
+  const placeSVGRef = useRef(placeSVG)
+  placeSVGRef.current = placeSVG
+  useEffect(() => {
+    function onPaste(event: ClipboardEvent): void {
+      if (isEditableTarget(event.target)) return
+      const data = event.clipboardData
+      const svg = pastedSVG(
+        data?.getData('image/svg+xml') || data?.getData('text/plain') || '',
+      )
+      if (svg === null) return
+      event.preventDefault()
+      placeSVGRef.current(svg)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
+
   function clearAnnotationGroup(group: 'measure' | 'shape'): void {
     const nv = nvRef.current
     if (!nv) return
@@ -1870,13 +1888,18 @@ export function NiivueStage({
   // An SVG's closed shapes onto this slice in the pen's colour, as one undo
   // step. Export SVG's own files land where they were drawn.
   async function importSVG(): Promise<void> {
+    if (!location || !isPlaneSliceType(currentSliceType)) return
+    const svg = await pickSVG('Import SVG')
+    if (svg !== null) placeSVG(svg)
+  }
+
+  function placeSVG(svg: string): void {
     clearMaskError()
     try {
       const sliceType = currentSliceType
-      if (!location || !isPlaneSliceType(sliceType)) return
-      const svg = await pickSVG('Import SVG')
       const nv = nvRef.current
-      if (svg === null || !nv?.replaceAnnotations) return
+      if (!location || !isPlaneSliceType(sliceType) || !nv?.replaceAnnotations)
+        return
       const { u, h, depth } = SLICE_PLANES[sliceType]
       const shapes = svgPolygons(svg, { x: location.mm[u], y: location.mm[h] })
       if (shapes.length === 0)

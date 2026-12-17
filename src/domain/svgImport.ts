@@ -91,6 +91,15 @@ export function svgPolygons(svg: string, centre: Point): Polygon[][] {
   return exported ? shapes : centred(shapes, centre)
 }
 
+/** Pasted text as SVG markup: an SVG as is, bare path data ("M0 0 …") wrapped in one. */
+export function pastedSVG(text: string): string | null {
+  if (/<svg[\s>]/i.test(text)) return text
+  const d = text.trim()
+  return /^[Mm][\sMmLlHhVvCcSsQqTtAaZz\d.,eE+-]*$/.test(d)
+    ? `<svg><path d="${d}"/></svg>`
+    : null
+}
+
 function centred(shapes: Polygon[][], centre: Point): Polygon[][] {
   let minX = Infinity
   let minY = Infinity
