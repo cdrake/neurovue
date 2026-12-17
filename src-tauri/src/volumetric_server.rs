@@ -663,18 +663,33 @@ fn imports_dir() -> PathBuf {
     }
 }
 
-/// Origins allowed to read from the local server: the app's own webview (the
-/// vite dev URL in development, the tauri:// scheme in a packaged build). This
-/// replaces the previous permissive CORS so an arbitrary web page the user
-/// visits can't fetch their local volume data. `<img>` previews still display
-/// cross-origin (image display isn't CORS-gated); only fetch-based reads are
-/// restricted. Extra origins can be added via NEUROVUE_ALLOWED_ORIGINS (comma
+/// A packaged build's own webview origin, which differs by platform: macOS,
+/// iOS and Linux serve from `tauri://localhost`, while Windows and Android
+/// serve it over http from `tauri.localhost` (the same split
+/// `tauri.conf.json` already makes for `http://ipc.localhost` in
+/// `connect-src`). Tauri v1 used the https spelling on Windows; it stays
+/// listed because `dangerousUseHttpScheme` and older webviews can still
+/// produce it. Dropping one locks that platform out of its own data entirely,
+/// so they are asserted in a test rather than left to a manual check on
+/// whichever platform the author happened to run.
+///
+/// Kept apart from the dev and NEUROVUE_ALLOWED_ORIGINS additions so that test
+/// asserts on what actually ships: folding the env var in first would let an
+/// author who has it set (say, working around a missing origin) see the test
+/// pass on a build that is still broken.
+fn packaged_origins() -> [&'static str; 3] {
+    [
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ]
+}
+
+/// Every origin the server answers: the packaged webview, plus the vite dev
+/// URL in development and anything in NEUROVUE_ALLOWED_ORIGINS (comma
 /// separated).
-fn app_cors_layer() -> CorsLayer {
-    let mut origins = vec![
-        "tauri://localhost".to_string(),
-        "https://tauri.localhost".to_string(),
-    ];
+fn app_origins() -> Vec<String> {
+    let mut origins = packaged_origins().map(str::to_string).to_vec();
     if cfg!(debug_assertions) {
         origins.extend([
             "http://127.0.0.1:5175".to_string(),
@@ -690,7 +705,16 @@ fn app_cors_layer() -> CorsLayer {
                 .map(str::to_string),
         );
     }
-    let allowed = origins
+    origins
+}
+
+/// Restricts reads from the local server to the app's own webview. This
+/// replaces the previous permissive CORS so an arbitrary web page the user
+/// visits can't fetch their local volume data. `<img>` previews still display
+/// cross-origin (image display isn't CORS-gated); only fetch-based reads are
+/// restricted.
+fn app_cors_layer() -> CorsLayer {
+    let allowed = app_origins()
         .iter()
         .filter_map(|origin| HeaderValue::from_str(origin).ok())
         .collect::<Vec<_>>();
@@ -6598,6 +6622,30 @@ mod tests {
             Err(StatusCode::PAYLOAD_TOO_LARGE)
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Every platform's packaged webview origin must be allowed: missing one
+    /// leaves that platform unable to fetch its own data at all ("failed to
+    /// fetch" on every open), which no other test catches because the origin
+    /// only matters against a live webview. Asserts on `packaged_origins`, not
+    /// `app_origins`, so a NEUROVUE_ALLOWED_ORIGINS set in the environment
+    /// can't mask a missing entry.
+    #[test]
+    fn cors_allows_every_packaged_webview_origin() {
+        let origins = packaged_origins();
+        for origin in [
+            // macOS, iOS, Linux.
+            "tauri://localhost",
+            // Windows and Android under Tauri v2.
+            "http://tauri.localhost",
+            // The Tauri v1 spelling on Windows.
+            "https://tauri.localhost",
+        ] {
+            assert!(
+                origins.contains(&origin),
+                "{origin} is not in the CORS allowlist"
+            );
+        }
     }
 
     #[test]
