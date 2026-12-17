@@ -80,6 +80,15 @@ hyper-util = { version = "0.1", features = ["tokio", "service"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSData", "NSError"] }
 
+# A second launch (double-clicking a .nvb while NeuroVue runs) hands its file to
+# the running app; macOS does this itself through RunEvent::Opened.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
+
+# Paste reads the clipboard natively (src/clipboard.rs); tauri already links GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", features = ["NSSharingService"] }
 

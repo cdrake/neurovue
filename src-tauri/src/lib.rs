@@ -5,6 +5,8 @@ mod background;
 mod bonjour;
 #[cfg(target_os = "macos")]
 mod bookmarks;
+#[cfg(desktop)]
+mod clipboard;
 mod dataset;
 pub mod headless;
 #[cfg(desktop)]
@@ -66,6 +68,11 @@ const MENU_OPEN_SAMPLE: &str = "file-open-sample";
 const MENU_EXPORT_BUNDLE: &str = "file-export-bundle";
 #[cfg(target_os = "macos")]
 const MENU_SHARE: &str = "file-share";
+// muda's predefined Close Window and Quit are unsupported on Linux.
+#[cfg(target_os = "linux")]
+const MENU_CLOSE_WINDOW: &str = "app-close-window";
+#[cfg(target_os = "linux")]
+const MENU_QUIT: &str = "app-quit";
 #[cfg(desktop)]
 const MENU_EXPRESS_VIEW: &str = "view-express-view";
 #[cfg(all(desktop, feature = "pipelines"))]
@@ -859,7 +866,21 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
     match existing_file {
         Some(file_menu) => file_menu.prepend_items(&items)?,
         None => {
-            let file_menu = Submenu::with_items(handle, "File", true, &items[..items.len() - 1])?;
+            #[cfg(target_os = "linux")]
+            let close_window = MenuItem::with_id(
+                handle,
+                MENU_CLOSE_WINDOW,
+                "Close Window",
+                true,
+                Some("CmdOrCtrl+W"),
+            )?;
+            #[cfg(target_os = "linux")]
+            let quit = MenuItem::with_id(handle, MENU_QUIT, "Quit", true, Some("CmdOrCtrl+Q"))?;
+            #[cfg(target_os = "linux")]
+            let items = [&items[..], &[&close_window, &quit]].concat();
+            #[cfg(not(target_os = "linux"))]
+            let items = items[..items.len() - 1].to_vec();
+            let file_menu = Submenu::with_items(handle, "File", true, &items)?;
             menu.insert(&file_menu, 0)?;
         }
     }
@@ -1056,9 +1077,31 @@ fn set_recent_menu(window: tauri::WebviewWindow, paths: Vec<String>) -> tauri::R
     submenu.append(&clear)
 }
 
+/// The existing files among a launch's arguments (after the program),
+/// resolved against the directory it was launched from.
+#[cfg(any(windows, target_os = "linux"))]
+fn launch_files(args: impl IntoIterator<Item = String>, cwd: &str) -> Vec<String> {
+    args.into_iter()
+        .skip(1)
+        .map(|arg| std::path::Path::new(cwd).join(arg))
+        .filter(|path| path.is_file())
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Registered first, as the plugin requires.
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        opened::receive_paths(app, launch_files(args, &cwd));
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_pencil::init())
@@ -1108,13 +1151,7 @@ pub fn run() {
             // Windows and Linux open an associated file (a double-clicked .nvb)
             // by launching the app with its path; macOS sends RunEvent::Opened.
             #[cfg(any(windows, target_os = "linux"))]
-            opened::receive_paths(
-                app.handle(),
-                std::env::args()
-                    .skip(1)
-                    .filter(|arg| std::path::Path::new(arg).is_file())
-                    .collect(),
-            );
+            opened::receive_paths(app.handle(), launch_files(std::env::args(), ""));
             #[cfg(all(desktop, feature = "agents"))]
             mcp::start_if_enabled(app.handle());
             // The iPad listens for Send to iPad from a Mac, and the Mac for
@@ -1133,6 +1170,22 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.menu(neurovue_menu).on_menu_event(|app, event| {
         let id = event.id().as_ref();
+        #[cfg(target_os = "linux")]
+        if id == MENU_QUIT {
+            app.exit(0);
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if id == MENU_CLOSE_WINDOW {
+            if let Some(window) = app
+                .webview_windows()
+                .into_values()
+                .find(|window| window.is_focused().unwrap_or(false))
+            {
+                let _ = window.close();
+            }
+            return;
+        }
         if id == MENU_PRIVACY {
             let _ = open_privacy_policy(app.clone());
             return;
@@ -1188,6 +1241,7 @@ pub fn run() {
             read_mesh_file,
             read_volume_file,
             write_converted_volume,
+            clipboard::read_clipboard_files,
             read_mask_file,
             read_svg_file,
             export_dataset_bundle,

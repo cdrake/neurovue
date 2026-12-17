@@ -2237,9 +2237,10 @@ export function App(): JSX.Element {
 
   // Files pasted on the window (copied in Finder, or a screenshot) open like
   // drops. The server opens paths, so they go through the cache first.
-  async function openPasted(files: File[]): Promise<void> {
+  async function openPasted(pasted: Promise<string[]>): Promise<void> {
     try {
-      await openDropped(await Promise.all(files.map(savePastedFile)))
+      const paths = await pasted
+      if (paths.length > 0) await openDropped(paths)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), 'error')
     }
@@ -2249,10 +2250,17 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (!isTauri()) return
     function onPaste(event: ClipboardEvent): void {
+      if (isEditableTarget(event.target)) return
       const files = [...(event.clipboardData?.files ?? [])]
-      if (files.length === 0 || isEditableTarget(event.target)) return
-      event.preventDefault()
-      void openPastedRef.current(files)
+      if (files.length > 0) {
+        event.preventDefault()
+        void openPastedRef.current(Promise.all(files.map(savePastedFile)))
+        return
+      }
+      // WebKitGTK hides copied files and images from the page (no files, an
+      // empty uri-list), so Linux reads them natively; elsewhere this is [].
+      if (event.clipboardData?.types.includes('text/plain')) return
+      void openPastedRef.current(invoke<string[]>('read_clipboard_files'))
     }
     // iOS WebKit fires no paste event unless a text field has focus, so Cmd+V
     // on an iPad keyboard reads the clipboard itself (iOS asks to allow it).
@@ -2269,7 +2277,8 @@ export function App(): JSX.Element {
                 new File([await item.getType(type)], `image.${type.slice(6)}`),
               )
           }
-          if (files.length > 0) void openPastedRef.current(files)
+          if (files.length > 0)
+            void openPastedRef.current(Promise.all(files.map(savePastedFile)))
         },
         () => {}, // declined at the iOS prompt
       )
