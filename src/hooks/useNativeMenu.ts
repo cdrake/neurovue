@@ -27,6 +27,31 @@ export type NativeMenuHandlers = Record<
 // File > Open Recent entries send `recent:<path>` (see `set_recent_menu`).
 const RECENT_PREFIX = 'recent:'
 
+/** Every menu accelerator in lib.rs (useNativeMenu.test.ts checks they agree). */
+export const SHORTCUTS: ReadonlyArray<{
+  code: string
+  shift?: boolean
+  alt?: boolean
+  action: NativeMenuAction
+}> = [
+  { code: 'KeyO', action: 'open-file' },
+  { code: 'KeyO', shift: true, action: 'open-folder' },
+  { code: 'KeyO', alt: true, action: 'open-bundle' },
+  { code: 'KeyM', shift: true, action: 'open-mesh' },
+  { code: 'KeyE', action: 'export-bundle' },
+  { code: 'KeyV', alt: true, action: 'express-view' },
+  { code: 'KeyK', shift: true, action: 'clear-all' },
+]
+
+/**
+ * WebView2 keeps menu accelerators from reaching the Windows menu, so they are
+ * dispatched from the page there. macOS and Linux fire them natively: binding
+ * them here too would run each action twice. Ctrl+W never reaches the page
+ * either (#171).
+ */
+const needsKeyDispatch = (): boolean =>
+  isTauri() && /Win/i.test(navigator.platform)
+
 /**
  * Routes clicks in the desktop File and View menus to the same handlers the toolbar
  * uses. The menu bar exists only on desktop, so on iOS (and in a plain
@@ -65,24 +90,39 @@ export function useNativeMenu(handlers: NativeMenuHandlers): void {
         unlisten = null
       })
 
-    // A plain browser has no menu bar, so its one shortcut is bound here.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.altKey &&
-        (event.metaKey || event.ctrlKey) &&
-        event.code === 'KeyV'
-      ) {
-        event.preventDefault()
-        void handlersRef.current['express-view']()
-      }
-    }
+    // A plain browser has no menu bar, so its one shortcut is bound here; the
+    // rest of the menu has no meaning without the host. Windows has the menu
+    // but never receives its accelerators, so it binds the lot.
     const inBrowser = !isTauri()
-    if (inBrowser) window.addEventListener('keydown', onKeyDown)
+    const dispatchAll = needsKeyDispatch()
+    const bound = inBrowser
+      ? SHORTCUTS.filter((shortcut) => shortcut.action === 'express-view')
+      : dispatchAll
+        ? SHORTCUTS
+        : []
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (dispatchAll) {
+        // Windows reports AltGr as Ctrl+Alt: AltGr+O types ó in Polish.
+        if (!event.ctrlKey || event.getModifierState('AltGraph')) return
+      } else if (!event.metaKey && !event.ctrlKey) return
+      const match = bound.find(
+        (shortcut) =>
+          shortcut.code === event.code &&
+          !!shortcut.shift === event.shiftKey &&
+          !!shortcut.alt === event.altKey,
+      )
+      if (!match) return
+      event.preventDefault()
+      void handlersRef.current[match.action]()
+    }
+    const listening = bound.length > 0
+    if (listening) window.addEventListener('keydown', onKeyDown)
 
     return () => {
       cancelled = true
       unlisten?.()
-      if (inBrowser) window.removeEventListener('keydown', onKeyDown)
+      if (listening) window.removeEventListener('keydown', onKeyDown)
     }
   }, [])
 }
