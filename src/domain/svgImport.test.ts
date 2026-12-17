@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { composeSliceSVG } from './svgExport'
-import { svgPolygons } from './svgImport'
+import { pastedSVG, svgPolygons } from './svgImport'
 
 const matRAS = [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 2, -30, 0, 0, 0, 1]
 const far = { x: 500, y: 500 }
@@ -50,4 +50,11 @@ test('a drawing from elsewhere lands centred, its curves and transforms applied'
   expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(3)
   expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(7)
   expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(20)
+})
+
+test('pasted path data becomes a shape; other pasted text is left alone', () => {
+  const svg = pastedSVG(' M0 0 h10 v10 h-10 z\n')
+  expect(svg).not.toBeNull()
+  expect(svgPolygons(svg ?? '', { x: 0, y: 0 })[0][0].outer).toHaveLength(4)
+  expect(pastedSVG('Monday')).toBeNull()
 })
