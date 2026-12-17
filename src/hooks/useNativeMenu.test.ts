@@ -6,7 +6,9 @@ import { SHORTCUTS } from './useNativeMenu'
 // else notices when they drift: the menu item keeps showing the accelerator,
 // and the shortcut just stops working on one platform. Read the accelerators
 // out of lib.rs and compare.
-const source = await Bun.file('src-tauri/src/lib.rs').text()
+const source = await Bun.file(
+  new URL('../../src-tauri/src/lib.rs', import.meta.url),
+).text()
 
 /** `const MENU_OPEN_FILE: &str = "file-open-file";` -> id by const name. */
 const idsByConst = new Map<string, string>()
@@ -20,9 +22,7 @@ for (const [, name, id] of source.matchAll(
  *  Matched one call at a time: a lazy gap across calls pairs an item that has
  *  no accelerator with the next item's. */
 const acceleratorsByConst = new Map<string, string>()
-for (const [, body] of source.matchAll(
-  /MenuItem::with_id\(([\s\S]*?)\)\?;/g,
-)) {
+for (const [, body] of source.matchAll(/MenuItem::with_id\(([\s\S]*?)\)\?;/g)) {
   const name = body.match(/\b(MENU_[A-Z_]+)\b/)?.[1]
   const accelerator = body.match(/Some\("(CmdOrCtrl\+[^"]+)"\)/)?.[1]
   if (name && accelerator) acceleratorsByConst.set(name, accelerator)
@@ -64,7 +64,10 @@ test('every menu accelerator is dispatchable on Windows', () => {
     const action = id?.replace(/^(file|view|help)-/, '')
     const wanted = parse(accelerator)
     const found = SHORTCUTS.find((shortcut) => shortcut.action === action)
-    expect(found, `${action} (${accelerator}) is missing from SHORTCUTS`).toBeDefined()
+    expect(
+      found,
+      `${action} (${accelerator}) is missing from SHORTCUTS`,
+    ).toBeDefined()
     expect(
       {
         code: found?.code,

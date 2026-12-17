@@ -27,12 +27,7 @@ export type NativeMenuHandlers = Record<
 // File > Open Recent entries send `recent:<path>` (see `set_recent_menu`).
 const RECENT_PREFIX = 'recent:'
 
-/**
- * Every menu accelerator, as a chord this can match. Keep in step with the
- * `Some("CmdOrCtrl+...")` strings in lib.rs: nothing checks the two agree, and
- * a stale entry here is a shortcut that silently stops working on Windows.
- * `ctrl` covers CmdOrCtrl, which is Ctrl everywhere this dispatches.
- */
+/** Every menu accelerator in lib.rs (useNativeMenu.test.ts checks they agree). */
 export const SHORTCUTS: ReadonlyArray<{
   code: string
   shift?: boolean
@@ -49,19 +44,10 @@ export const SHORTCUTS: ReadonlyArray<{
 ]
 
 /**
- * Windows never delivers a menu accelerator to the menu: WebView2 holds the
- * keyboard, so the chord is consumed in the webview and the native accelerator
- * table never sees it. Every CmdOrCtrl shortcut was dead there, not just
- * Ctrl+W (#171). Dispatching from the page is the only path that works.
- *
- * Ctrl+W is the exception, and stays broken: WebView2 claims it as a browser
- * accelerator ("close tab") and swallows it before the page sees a keydown, so
- * it cannot be bound here either. Closing a window on Windows is File > Close
- * or Alt+F4. Fixing it needs AreBrowserAcceleratorKeysEnabled(false), which
- * wry supports but Tauri 2.11 does not expose.
- *
- * macOS and Linux fire theirs natively, so they must NOT be bound here as well
- * — the action would run twice per press.
+ * WebView2 keeps menu accelerators from reaching the Windows menu, so they are
+ * dispatched from the page there. macOS and Linux fire them natively: binding
+ * them here too would run each action twice. Ctrl+W never reaches the page
+ * either (#171).
  */
 const needsKeyDispatch = (): boolean =>
   isTauri() && /Win/i.test(navigator.platform)
@@ -116,7 +102,10 @@ export function useNativeMenu(handlers: NativeMenuHandlers): void {
         : []
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.metaKey && !event.ctrlKey) return
+      if (dispatchAll) {
+        // Windows reports AltGr as Ctrl+Alt: AltGr+O types ó in Polish.
+        if (!event.ctrlKey || event.getModifierState('AltGraph')) return
+      } else if (!event.metaKey && !event.ctrlKey) return
       const match = bound.find(
         (shortcut) =>
           shortcut.code === event.code &&
@@ -127,7 +116,7 @@ export function useNativeMenu(handlers: NativeMenuHandlers): void {
       event.preventDefault()
       void handlersRef.current[match.action]()
     }
-    const listening = bound.length > 0 || dispatchAll
+    const listening = bound.length > 0
     if (listening) window.addEventListener('keydown', onKeyDown)
 
     return () => {
