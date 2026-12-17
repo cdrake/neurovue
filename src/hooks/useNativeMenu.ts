@@ -28,6 +28,45 @@ export type NativeMenuHandlers = Record<
 const RECENT_PREFIX = 'recent:'
 
 /**
+ * Every menu accelerator, as a chord this can match. Keep in step with the
+ * `Some("CmdOrCtrl+...")` strings in lib.rs: nothing checks the two agree, and
+ * a stale entry here is a shortcut that silently stops working on Windows.
+ * `ctrl` covers CmdOrCtrl, which is Ctrl everywhere this dispatches.
+ */
+export const SHORTCUTS: ReadonlyArray<{
+  code: string
+  shift?: boolean
+  alt?: boolean
+  action: NativeMenuAction
+}> = [
+  { code: 'KeyO', action: 'open-file' },
+  { code: 'KeyO', shift: true, action: 'open-folder' },
+  { code: 'KeyO', alt: true, action: 'open-bundle' },
+  { code: 'KeyM', shift: true, action: 'open-mesh' },
+  { code: 'KeyE', action: 'export-bundle' },
+  { code: 'KeyV', alt: true, action: 'express-view' },
+  { code: 'KeyK', shift: true, action: 'clear-all' },
+]
+
+/**
+ * Windows never delivers a menu accelerator to the menu: WebView2 holds the
+ * keyboard, so the chord is consumed in the webview and the native accelerator
+ * table never sees it. Every CmdOrCtrl shortcut was dead there, not just
+ * Ctrl+W (#171). Dispatching from the page is the only path that works.
+ *
+ * Ctrl+W is the exception, and stays broken: WebView2 claims it as a browser
+ * accelerator ("close tab") and swallows it before the page sees a keydown, so
+ * it cannot be bound here either. Closing a window on Windows is File > Close
+ * or Alt+F4. Fixing it needs AreBrowserAcceleratorKeysEnabled(false), which
+ * wry supports but Tauri 2.11 does not expose.
+ *
+ * macOS and Linux fire theirs natively, so they must NOT be bound here as well
+ * — the action would run twice per press.
+ */
+const needsKeyDispatch = (): boolean =>
+  isTauri() && /Win/i.test(navigator.platform)
+
+/**
  * Routes clicks in the desktop File and View menus to the same handlers the toolbar
  * uses. The menu bar exists only on desktop, so on iOS (and in a plain
  * browser) no event ever arrives and this is a no-op.
@@ -65,24 +104,36 @@ export function useNativeMenu(handlers: NativeMenuHandlers): void {
         unlisten = null
       })
 
-    // A plain browser has no menu bar, so its one shortcut is bound here.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.altKey &&
-        (event.metaKey || event.ctrlKey) &&
-        event.code === 'KeyV'
-      ) {
-        event.preventDefault()
-        void handlersRef.current['express-view']()
-      }
-    }
+    // A plain browser has no menu bar, so its one shortcut is bound here; the
+    // rest of the menu has no meaning without the host. Windows has the menu
+    // but never receives its accelerators, so it binds the lot.
     const inBrowser = !isTauri()
-    if (inBrowser) window.addEventListener('keydown', onKeyDown)
+    const dispatchAll = needsKeyDispatch()
+    const bound = inBrowser
+      ? SHORTCUTS.filter((shortcut) => shortcut.action === 'express-view')
+      : dispatchAll
+        ? SHORTCUTS
+        : []
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.metaKey && !event.ctrlKey) return
+      const match = bound.find(
+        (shortcut) =>
+          shortcut.code === event.code &&
+          !!shortcut.shift === event.shiftKey &&
+          !!shortcut.alt === event.altKey,
+      )
+      if (!match) return
+      event.preventDefault()
+      void handlersRef.current[match.action]()
+    }
+    const listening = bound.length > 0 || dispatchAll
+    if (listening) window.addEventListener('keydown', onKeyDown)
 
     return () => {
       cancelled = true
       unlisten?.()
-      if (inBrowser) window.removeEventListener('keydown', onKeyDown)
+      if (listening) window.removeEventListener('keydown', onKeyDown)
     }
   }, [])
 }
