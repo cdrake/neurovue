@@ -72,6 +72,7 @@ import { Acknowledgements } from './components/Acknowledgements'
 import { AgentSetupHelp } from './components/AgentSetupHelp'
 import {
   ControlsHelp,
+  isEditableTarget,
   useControlsHelpKey,
   WheelBadge,
 } from './components/ControlsHelp'
@@ -177,6 +178,7 @@ import {
   needsConversion,
   onFilesDropped,
   planDrop,
+  savePastedFile,
 } from './domain/droppedFiles'
 import {
   currentLayoutTier,
@@ -2232,6 +2234,29 @@ export function App(): JSX.Element {
     () => onFilesDropped((paths) => void openDroppedRef.current(paths)),
     [],
   )
+
+  // Files pasted on the window (copied in Finder, or a screenshot) open like
+  // drops. The server opens paths, so they go through the cache first.
+  async function openPasted(files: File[]): Promise<void> {
+    try {
+      await openDropped(await Promise.all(files.map(savePastedFile)))
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error), 'error')
+    }
+  }
+  const openPastedRef = useRef(openPasted)
+  openPastedRef.current = openPasted
+  useEffect(() => {
+    if (!isTauri()) return
+    function onPaste(event: ClipboardEvent): void {
+      const files = [...(event.clipboardData?.files ?? [])]
+      if (files.length === 0 || isEditableTarget(event.target)) return
+      event.preventDefault()
+      void openPastedRef.current(files)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
 
   /** Re-open a bundle straight from recents, skipping the file dialog. */
   async function importBundleFromPath(path: string): Promise<boolean> {
