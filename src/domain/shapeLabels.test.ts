@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { NVImage, VectorAnnotation } from '@niivue/niivue'
-import { areaLabel, isAutoLabel } from './shapeLabels'
+import { areaLabel, importedShapeId, isAutoLabel } from './shapeLabels'
 
 // 20x20x1 axial grid of 1 mm voxels.
 const N = 20
@@ -43,28 +43,23 @@ const shape = (type: string): VectorAnnotation =>
 
 test('a closed shape is labelled with its area; an arrow is not', () => {
   expect(areaLabel(shape('rectangle'), volume)).toBe('Area: 16.0 mm²')
-  // A closed Free loop is a brush ring with no shape box: its area is what the
-  // ring encloses, not the ink.
+  // Free has no shape box: a closed loop is a brush ring, measured on its
+  // centreline (enclosed 16 minus half the 12 of ink); an open stroke has no
+  // area. An imported SVG shape is an outline: its hole is not area.
   const [square] = shape('freehand').polygons
-  const ring = [
-    {
-      ...square,
-      holes: [
-        [
-          { x: 1, y: 1 },
-          { x: 3, y: 1 },
-          { x: 3, y: 3 },
-          { x: 1, y: 3 },
-        ],
-      ],
-    },
+  const hole = [
+    { x: 1, y: 1 },
+    { x: 3, y: 1 },
+    { x: 3, y: 3 },
+    { x: 1, y: 3 },
   ]
+  const free = { ...shape('freehand'), shape: undefined }
+  const ring = [{ ...square, holes: [hole] }]
+  expect(areaLabel({ ...free, polygons: ring }, volume)).toBe('Area: 10.0 mm²')
+  expect(areaLabel(free, volume)).toBeNull()
   expect(
-    areaLabel(
-      { ...shape('freehand'), polygons: ring, shape: undefined },
-      volume,
-    ),
-  ).toBe('Area: 16.0 mm²')
+    areaLabel({ ...free, id: importedShapeId(), polygons: ring }, volume),
+  ).toBe('Area: 12.0 mm²')
   expect(areaLabel(shape('arrow'), volume)).toBeNull()
 })
 

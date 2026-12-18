@@ -4,10 +4,8 @@ import {
   type VectorAnnotation,
 } from '@niivue/niivue'
 
-// Closed shapes NiiVue anchors a label to; Arrow has no area. Free (and an
-// imported SVG shape) has no shape box.
+// Closed shapes NiiVue anchors a label to; Arrow has no area.
 const AREA_TOOLS: ReadonlySet<string> = new Set([
-  'freehand',
   'rectangle',
   'ellipse',
   'spline',
@@ -26,29 +24,51 @@ export function isAutoLabel(text: string | undefined): boolean {
   return !text || AREA_LABEL.test(text)
 }
 
+// Imported SVG shapes are outlines; Free (also without a shape box) is a brush
+// band. shortcut: the id carries the difference, as VectorAnnotation has no
+// field for it; add one upstream if ids ever need to stay plain UUIDs.
+const IMPORTED_ID = 'svg-'
+
+/** An id for a shape imported from SVG. */
+export function importedShapeId(): string {
+  return `${IMPORTED_ID}${crypto.randomUUID()}`
+}
+
 /** The area label for a closed shape, or null for one without an area. */
 export function areaLabel(
   annotation: VectorAnnotation,
   volume: NVImage,
   isAreaGeometric = false,
 ): string | null {
-  if (!AREA_TOOLS.has(annotation.shape?.type ?? 'freehand')) return null
-  // Free is a brush band, so a closed loop is a ring: measure what its outer
-  // edges enclose, not the ink. NiiVue measures only annotations with a shape.
-  // shortcut: an imported SVG's own holes count as area too; flag imports if
-  // that ever matters.
-  const measured = annotation.shape
-    ? annotation
-    : {
+  const area = (polygons: VectorAnnotation['polygons']) =>
+    computeAnnotationStats(
+      // NiiVue measures only annotations with a shape.
+      {
         ...annotation,
-        polygons: annotation.polygons.map(({ outer }) => ({
-          outer,
-          holes: [],
-        })),
-        shape: { type: 'freehand' as const, start: ORIGIN, end: ORIGIN },
-      }
-  const stats = computeAnnotationStats(measured, volume, isAreaGeometric)
-  return stats ? `Area: ${stats.area.toFixed(1)} mm²` : null
+        polygons,
+        shape: { type: 'freehand', start: ORIGIN, end: ORIGIN },
+      },
+      volume,
+      isAreaGeometric,
+    )?.area
+  let mm2: number | undefined
+  if (annotation.shape) {
+    if (!AREA_TOOLS.has(annotation.shape.type)) return null
+    mm2 = computeAnnotationStats(annotation, volume, isAreaGeometric)?.area
+  } else if (annotation.id.startsWith(IMPORTED_ID)) {
+    mm2 = area(annotation.polygons)
+  } else {
+    // A closed Free loop is a ring of ink; an open stroke has no hole, and no area.
+    if (!annotation.polygons.some((p) => p.holes.length > 0)) return null
+    const enclosed = area(
+      annotation.polygons.map(({ outer }) => ({ outer, holes: [] })),
+    )
+    const ink = area(annotation.polygons)
+    // Enclosed minus half the ink is the stroke's centreline area (+ πr²),
+    // so the label doesn't grow with the loop's perimeter.
+    if (enclosed !== undefined && ink !== undefined) mm2 = enclosed - ink / 2
+  }
+  return mm2 === undefined ? null : `Area: ${mm2.toFixed(1)} mm²`
 }
 
 /** Annotation changes after which a shape's automatic label is refreshed. */
@@ -58,4 +78,6 @@ export const RELABEL_ACTIONS: ReadonlySet<string> = new Set([
   'erase',
   'undo',
   'redo',
+  // An SVG import.
+  'replace',
 ])

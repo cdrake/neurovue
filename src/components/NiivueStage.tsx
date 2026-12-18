@@ -67,7 +67,12 @@ import {
   type RenderShading,
   SHADING_PRESETS,
 } from '../domain/shading'
-import { areaLabel, isAutoLabel, RELABEL_ACTIONS } from '../domain/shapeLabels'
+import {
+  areaLabel,
+  importedShapeId,
+  isAutoLabel,
+  RELABEL_ACTIONS,
+} from '../domain/shapeLabels'
 import {
   replayStageControls,
   stageControlHint,
@@ -1914,7 +1919,7 @@ export function NiivueStage({
         throw new Error('That SVG has no closed shapes to import.')
       const added = shapes.map((polygons) => {
         const annotation: VectorAnnotation = {
-          id: crypto.randomUUID(),
+          id: importedShapeId(),
           label: penValue,
           group: 'shape',
           sliceType,
