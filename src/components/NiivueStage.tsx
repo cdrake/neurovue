@@ -52,6 +52,7 @@ import type {
 } from '../domain/desktop'
 import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
+import { traceMaskSlice } from '../domain/maskTrace'
 import type { MeshLayer } from '../domain/meshes'
 import {
   countPaintedSlices,
@@ -1919,6 +1920,45 @@ export function NiivueStage({
     bumpDrawingRevision()
   }
 
+  // Each painted slice's labels as outline shapes, as one undo step: the
+  // view's plane, axial in MPR and 3D. The ink stays for Clear ink to take.
+  function traceDrawing(): void {
+    const nv = nvRef.current
+    const volume = nv?.volumes?.[0]
+    const img = nv?.drawingVolume?.img
+    if (!nv?.replaceAnnotations || !volume?.matRAS || !volume.dimsRAS || !img)
+      return
+    const { matRAS, dimsRAS } = volume
+    const sliceType = isPlaneSliceType(currentSliceType) ? currentSliceType : 0
+    const { depth } = SLICE_PLANES[sliceType]
+    const painted = new Uint8Array(dimsRAS[depth + 1])
+    markPaintedSlices(painted, img, [dimsRAS[1], dimsRAS[2], dimsRAS[3]], depth)
+    const added: VectorAnnotation[] = []
+    painted.forEach((flag, sliceIndex) => {
+      if (!flag) return
+      const outlines = traceMaskSlice({
+        img,
+        dimsRAS,
+        matRAS,
+        sliceType,
+        sliceIndex,
+      })
+      for (const [label, polygons] of outlines) {
+        const annotation: VectorAnnotation = {
+          id: importedShapeId(),
+          label,
+          group: 'shape',
+          sliceType,
+          slicePosition: sliceDepthMm(sliceType, matRAS, sliceIndex),
+          polygons,
+          style: { ...penStyle(label), strokeWidth: 2 },
+        }
+        added.push(nv.placeAnnotation?.(annotation) ?? annotation)
+      }
+    })
+    if (added.length) nv.replaceAnnotations([], added, true)
+  }
+
   // The painted mask, as a uint8 NIfTI on the base volume's grid.
   async function saveMask(): Promise<void> {
     const drawing = await nvRef.current?.saveDrawing?.('')
@@ -2774,6 +2814,7 @@ export function NiivueStage({
     saveMask: () => void saveMask().catch(console.error),
     loadMask: () => void loadMask(),
     interpolate: interpolateDrawing,
+    trace: traceDrawing,
     // A colour picks the pen back up from the eraser, keeping fill or wand.
     pen: (value) => {
       setPenValue(value)

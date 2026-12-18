@@ -268,6 +268,7 @@ export interface StageControlsActions {
   saveMask(): void
   loadMask(): void
   interpolate(): void
+  trace(): void
   pen(value: number): void
   brush(size: number): void
   wandTolerance(tolerance: number): void
@@ -543,6 +544,9 @@ export class StageControls implements OverlayRenderer {
           }),
           this.toolButton('interpolate', 'Interpolate', draw.hasDrawing, {
             click: () => this.actions?.interpolate(),
+          }),
+          this.toolButton('trace', 'Trace', draw.hasDrawing, {
+            click: () => this.actions?.trace(),
           }),
           this.toolButton('save-mask', 'Save mask', draw.hasDrawing, {
             click: () => this.actions?.saveMask(),

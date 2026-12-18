@@ -24,7 +24,7 @@ export function isAutoLabel(text: string | undefined): boolean {
   return !text || AREA_LABEL.test(text)
 }
 
-// Imported SVG shapes are outlines; Free (also without a shape box) is a brush
+// Imported SVG and traced mask shapes are outlines; Free (also without a shape box) is a brush
 // band. shortcut: the id carries the difference, as VectorAnnotation has no
 // field for it; add one upstream if ids ever need to stay plain UUIDs.
 const IMPORTED_ID = 'svg-'
