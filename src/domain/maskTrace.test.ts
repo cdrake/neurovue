@@ -26,6 +26,8 @@ test('traces each label of a painted slice as unioned outlines, holes kept', () 
   const [ring] = outlines.get(1) ?? []
   expect(outlines.get(1)).toHaveLength(1)
   expect(area(ring.outer)).toBeCloseTo(36)
+  // Straight edges keep only their corners.
+  expect(ring.outer).toHaveLength(4)
   expect(ring.holes.map(area)).toEqual([4])
   // Voxel (3, 3) spans x -5…-3 mm, y -15…-13 mm.
   const [single] = outlines.get(2) ?? []

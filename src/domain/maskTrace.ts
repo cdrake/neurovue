@@ -54,6 +54,30 @@ export function traceMaskSlice(params: {
   }
   const outlines = new Map<number, PolygonWithHoles[]>()
   for (const [label, rects] of runs)
-    outlines.set(label, polygonBoolean('union', rects, []))
+    outlines.set(
+      label,
+      polygonBoolean('union', rects, []).map(({ outer, holes }) => ({
+        outer: dropCollinear(outer),
+        holes: holes.map(dropCollinear),
+      })),
+    )
   return outlines
+}
+
+type Point = { x: number; y: number }
+
+// The union keeps a vertex at every voxel step along a straight edge.
+function dropCollinear(ring: Point[]): Point[] {
+  return ring.filter((point, i) => {
+    const prev = ring[(i + ring.length - 1) % ring.length]
+    const next = ring[(i + 1) % ring.length]
+    const ax = point.x - prev.x
+    const ay = point.y - prev.y
+    const bx = next.x - point.x
+    const by = next.y - point.y
+    return (
+      Math.abs(ax * by - ay * bx) >
+      1e-9 * Math.hypot(ax, ay) * Math.hypot(bx, by)
+    )
+  })
 }
