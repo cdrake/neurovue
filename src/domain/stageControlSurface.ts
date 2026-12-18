@@ -132,6 +132,7 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
         button('undo', 'Undo ink', draw.hasDrawing),
         button('clear-drawing', 'Clear ink', draw.hasDrawing),
         button('interpolate', 'Interpolate', draw.hasDrawing),
+        button('trace', 'Trace', draw.hasDrawing),
         button('save-mask', 'Save mask', draw.hasDrawing),
         button('load-mask', 'Load mask', true),
       )
@@ -340,6 +341,7 @@ const PRESS: Record<string, keyof StageControlsActions> = {
   undo: 'undo',
   'clear-drawing': 'clearDrawing',
   interpolate: 'interpolate',
+  trace: 'trace',
   'save-mask': 'saveMask',
   'load-mask': 'loadMask',
   'export-svg': 'exportSVG',
