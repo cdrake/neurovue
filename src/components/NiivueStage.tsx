@@ -1546,8 +1546,7 @@ export function NiivueStage({
       const at = nv?.clientToCanvas?.(x, y)
       const annotation = at
         ? nv?.pickAnnotation?.(at[0], at[1], {
-            // Free has no label anchor in NiiVue, so nothing to edit.
-            accept: (a) => a.group === 'shape' && Boolean(a.shape),
+            accept: (a) => a.group === 'shape',
           })?.annotation
         : null
       const volume = nv?.volumes?.[0] as NVImage | undefined

@@ -43,6 +43,28 @@ const shape = (type: string): VectorAnnotation =>
 
 test('a closed shape is labelled with its area; an arrow is not', () => {
   expect(areaLabel(shape('rectangle'), volume)).toBe('Area: 16.0 mm²')
+  // A closed Free loop is a brush ring with no shape box: its area is what the
+  // ring encloses, not the ink.
+  const [square] = shape('freehand').polygons
+  const ring = [
+    {
+      ...square,
+      holes: [
+        [
+          { x: 1, y: 1 },
+          { x: 3, y: 1 },
+          { x: 3, y: 3 },
+          { x: 1, y: 3 },
+        ],
+      ],
+    },
+  ]
+  expect(
+    areaLabel(
+      { ...shape('freehand'), polygons: ring, shape: undefined },
+      volume,
+    ),
+  ).toBe('Area: 16.0 mm²')
   expect(areaLabel(shape('arrow'), volume)).toBeNull()
 })
 
