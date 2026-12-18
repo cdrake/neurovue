@@ -97,6 +97,7 @@ export function startPane(
     if (cancelled) return
     nv = new NiiVue({
       backend,
+      isDragDropEnabled: false,
       isAntiAlias: backend !== 'webgpu',
       backgroundColor: [0.02, 0.024, 0.018, 1],
       isResizeCanvas: true,
