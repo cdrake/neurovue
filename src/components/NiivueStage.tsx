@@ -85,9 +85,11 @@ import {
   TOP_RIGHT_CLEARANCE,
 } from '../domain/stageControls'
 import {
-  composeSliceSVG,
+  composeStackSVG,
   isPlaneSliceType,
+  type PlaneSliceType,
   PLANES as SLICE_PLANES,
+  sliceDepthMm,
   sliceIndexAt,
 } from '../domain/svgExport'
 import { pastedSVG, svgPolygons } from '../domain/svgImport'
@@ -1840,27 +1842,59 @@ export function NiivueStage({
     )
   }
 
-  // The current slice's mask and shapes, as one SVG in world mm.
+  // Every slice holding mask or shapes, as one SVG in world mm: the view's
+  // plane, or all three in MPR and 3D, where the 3D mask goes on axial.
   async function exportSVG(): Promise<void> {
     const nv = nvRef.current
     const volume = nv?.volumes?.[0]
-    const sliceType = currentSliceType
     if (!nv || !volume?.matRAS || !volume.dimsRAS || !location) return
-    if (!isPlaneSliceType(sliceType)) return
-    const depthMm = location.mm[SLICE_PLANES[sliceType].depth]
-    const sliceIndex = sliceIndexAt(sliceType, volume.matRAS, depthMm)
-    const svg = composeSliceSVG({
-      sliceType,
-      matRAS: volume.matRAS,
-      dimsRAS: volume.dimsRAS,
-      sliceIndex,
-      drawing: nv.drawingToSVG?.(sliceType, sliceIndex) ?? null,
-      shapes: nv.annotationsToSVG?.(sliceType, depthMm) ?? null,
+    const { matRAS, dimsRAS } = volume
+    const view = isPlaneSliceType(currentSliceType) ? currentSliceType : null
+    const maskPlane = view ?? 0
+    const img = nv.drawingVolume?.img
+    const planes: PlaneSliceType[] = view === null ? [0, 1, 2] : [view]
+    const stacks = planes.map((sliceType) => {
+      const { depth } = SLICE_PLANES[sliceType]
+      const painted = new Uint8Array(dimsRAS[depth + 1])
+      if (sliceType === maskPlane && img)
+        markPaintedSlices(
+          painted,
+          img,
+          [dimsRAS[1], dimsRAS[2], dimsRAS[3]],
+          depth,
+        )
+      const indices = new Set<number>()
+      painted.forEach((flag, index) => {
+        if (flag) indices.add(index)
+      })
+      for (const annotation of nv.annotations ?? []) {
+        if (annotation.sliceType !== sliceType) continue
+        const mm = annotation.anchorMM?.[depth] ?? annotation.slicePosition
+        indices.add(sliceIndexAt(sliceType, matRAS, mm))
+      }
+      return {
+        sliceType,
+        shownIndex: sliceIndexAt(sliceType, matRAS, location.mm[depth]),
+        slices: [...indices]
+          .sort((a, b) => a - b)
+          .map((sliceIndex) => ({
+            sliceIndex,
+            drawing: painted[sliceIndex]
+              ? (nv.drawingToSVG?.(sliceType, sliceIndex) ?? null)
+              : null,
+            shapes:
+              nv.annotationsToSVG?.(
+                sliceType,
+                sliceDepthMm(sliceType, matRAS, sliceIndex),
+              ) ?? null,
+          })),
+      }
     })
+    const svg = composeStackSVG({ matRAS, dimsRAS, stacks })
     if (!svg) return
     await saveFile({
       title: 'Export SVG',
-      fileName: `${exportStem()}-${viewMode}-${sliceIndex}.svg`,
+      fileName: `${exportStem()}-${viewMode}.svg`,
       data: svg,
     })
   }
@@ -1899,7 +1933,7 @@ export function NiivueStage({
   // An SVG's closed shapes onto this slice in the pen's colour, as one undo
   // step. Export SVG's own files land where they were drawn.
   async function importSVG(): Promise<void> {
-    if (!location || !isPlaneSliceType(currentSliceType)) return
+    if (!location) return
     const svg = await pickSVG('Import SVG')
     if (svg !== null) placeSVG(svg)
   }
@@ -1907,21 +1941,23 @@ export function NiivueStage({
   function placeSVG(svg: string): void {
     clearMaskError()
     try {
-      const sliceType = currentSliceType
+      // MPR and 3D place onto axial, where Export SVG puts their mask.
+      const sliceType = isPlaneSliceType(currentSliceType)
+        ? currentSliceType
+        : 0
       const nv = nvRef.current
-      if (!location || !isPlaneSliceType(sliceType) || !nv?.replaceAnnotations)
-        return
+      if (!location || !nv?.replaceAnnotations) return
       const { u, h, depth } = SLICE_PLANES[sliceType]
       const shapes = svgPolygons(svg, { x: location.mm[u], y: location.mm[h] })
       if (shapes.length === 0)
         throw new Error('That SVG has no closed shapes to import.')
-      const added = shapes.map((polygons) => {
+      const added = shapes.map(({ polygons, slice }) => {
         const annotation: VectorAnnotation = {
           id: importedShapeId(),
           label: penValue,
           group: 'shape',
-          sliceType,
-          slicePosition: location.mm[depth],
+          sliceType: slice?.sliceType ?? sliceType,
+          slicePosition: slice?.mm ?? location.mm[depth],
           polygons,
           style: { ...penStyle(penValue), strokeWidth: 2 },
         }
@@ -2652,8 +2688,7 @@ export function NiivueStage({
           canSend: Boolean(onSendDrawing) && hasDrawing,
         }
       : null,
-    canExport:
-      (isDrawActive || isShapesActive) && isPlaneSliceType(currentSliceType),
+    canExport: isDrawActive || isShapesActive,
     palette:
       isDrawActive || isShapesActive
         ? {
