@@ -67,9 +67,13 @@ class FakeSliders extends FakeOverlay {
   removeSlider = this.remove
 }
 
+// NeuroVue's draw tools.
 const tools = [
   { id: 'pen', label: 'Pen' },
+  { id: 'fill', label: 'Fill' },
+  { id: 'bucket', label: 'Bucket' },
   { id: 'wand', label: 'Wand' },
+  { id: 'eraser', label: 'Erase' },
 ]
 const colors = ['Red', 'Green', 'Blue', 'Yellow', 'Cyan', 'Pink', 'White'].map(
   (name, value) => ({ value: value + 1, name, css: '#ff0000' }),

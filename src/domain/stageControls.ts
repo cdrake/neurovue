@@ -125,6 +125,10 @@ const SLIDER_STYLE: Partial<SliderStyle> = {
 }
 
 const PALETTE_STYLE: Partial<ToolPaletteStyle> = {
+  // Tighter than uikit's 6/10 so five draw tools stay on one row on a
+  // landscape phone (~750 px less insets); hit boxes keep their size.
+  gap: 4,
+  sectionGap: 6,
   fill: [0.067, 0.067, 0.059, 0.96],
   border: AMBER_LINE,
   hoverFill: [1, 1, 1, 0.1],
@@ -134,6 +138,7 @@ const PALETTE_STYLE: Partial<ToolPaletteStyle> = {
 }
 const TOOL_LOOKS: Record<string, ToolLook> = {
   fill: 'marker',
+  bucket: 'bucket',
   wand: 'wand',
   eraser: 'eraser',
   // NiiVue's shape tools, by annotation tool id.

@@ -463,9 +463,10 @@ export interface NiiVueLike {
   drawPenSize?: number
   drawPenShape?: number
   drawPenFilled?: boolean
-  // The magic wand: a click grows a region within tolerance (a fraction of
-  // the display window), on the clicked slice or through the volume.
-  drawIsClickToSegment?: boolean
+  // What a draw click does. The magic wand grows a region within tolerance (a
+  // fraction of the display window), on the clicked slice or through the
+  // volume; the bucket floods the clicked label's connected region.
+  drawTool?: 'pen' | 'wand' | 'bucket'
   drawClickToSegmentTolerance?: number
   drawClickToSegmentIs2D?: boolean
   drawingToSVG?(sliceType: number, sliceIndex: number): string | null
@@ -646,6 +647,7 @@ const DRAW_SIZES = [
 const DRAW_TOOLS = [
   { id: 'pen', label: 'Pen' },
   { id: 'fill', label: 'Fill' },
+  { id: 'bucket', label: 'Bucket' },
   { id: 'wand', label: 'Wand' },
   { id: 'eraser', label: 'Erase' },
 ] as const
@@ -1657,14 +1659,18 @@ export function NiivueStage({
     if (!nv || nv.drawIsEnabled === undefined) return
     if (isDrawActive && !nv.drawingVolume) nv.createEmptyDrawing?.()
     nv.drawIsEnabled = isDrawActive
-    nv.drawIsClickToSegment = isDrawActive && drawTool === 'wand'
+    nv.drawTool =
+      isDrawActive && (drawTool === 'wand' || drawTool === 'bucket')
+        ? drawTool
+        : 'pen'
     if (isDrawActive) {
       nv.drawPenValue = drawTool === 'eraser' ? 0 : penValue
       nv.drawPenSize = brushSize
       nv.drawPenShape = PEN_SHAPE_CIRCLE
       nv.drawPenFilled = drawTool === 'fill'
       nv.drawClickToSegmentTolerance = wandTolerance
-      nv.drawClickToSegmentIs2D = !wandVolume
+      // The bucket stays on the slice: an outline drawn on one slice can't hold a 3D flood.
+      nv.drawClickToSegmentIs2D = drawTool === 'bucket' || !wandVolume
     }
     setHasDrawing(Boolean(nv.drawingVolume))
   }, [
@@ -2652,7 +2658,7 @@ export function NiivueStage({
             colors: DRAW_COLORS,
             penValue,
             sizes:
-              isDrawActive && drawTool !== 'wand'
+              isDrawActive && drawTool !== 'wand' && drawTool !== 'bucket'
                 ? DRAW_SIZES.map((option) => ({
                     size: option.size,
                     name: option.shortName,
