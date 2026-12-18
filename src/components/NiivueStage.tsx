@@ -67,7 +67,12 @@ import {
   type RenderShading,
   SHADING_PRESETS,
 } from '../domain/shading'
-import { areaLabel, isAutoLabel, RELABEL_ACTIONS } from '../domain/shapeLabels'
+import {
+  areaLabel,
+  importedShapeId,
+  isAutoLabel,
+  RELABEL_ACTIONS,
+} from '../domain/shapeLabels'
 import {
   replayStageControls,
   stageControlHint,
@@ -1472,12 +1477,10 @@ export function NiivueStage({
       for (const annotation of nv.annotations ?? []) {
         if (!ids.has(annotation.id) || annotation.group !== 'shape') continue
         if (!isAutoLabel(annotation.text)) continue
-        const label = areaLabel(
-          annotation,
-          volume,
-          nv.annotationAreaIsGeometric,
-        )
-        if (label && label !== annotation.text)
+        // Null (a loop erased open) clears a stale area.
+        const label =
+          areaLabel(annotation, volume, nv.annotationAreaIsGeometric) ?? ''
+        if (label !== (annotation.text ?? ''))
           nv.setAnnotationText?.(annotation.id, label)
       }
     }
@@ -1546,8 +1549,7 @@ export function NiivueStage({
       const at = nv?.clientToCanvas?.(x, y)
       const annotation = at
         ? nv?.pickAnnotation?.(at[0], at[1], {
-            // Free has no label anchor in NiiVue, so nothing to edit.
-            accept: (a) => a.group === 'shape' && Boolean(a.shape),
+            accept: (a) => a.group === 'shape',
           })?.annotation
         : null
       const volume = nv?.volumes?.[0] as NVImage | undefined
@@ -1915,7 +1917,7 @@ export function NiivueStage({
         throw new Error('That SVG has no closed shapes to import.')
       const added = shapes.map((polygons) => {
         const annotation: VectorAnnotation = {
-          id: crypto.randomUUID(),
+          id: importedShapeId(),
           label: penValue,
           group: 'shape',
           sliceType,
