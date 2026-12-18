@@ -1121,6 +1121,8 @@ export function NiivueStage({
 
         const nv = new loaded.NiiVue({
           backend,
+          // NeuroVue opens drops and pastes itself; NiiVue's own would load them twice.
+          isDragDropEnabled: false,
           // Anti-aliasing is on by default, and about 4x slower on WebKit's
           // WebGPU (niivue #381).
           isAntiAlias: backend !== 'webgpu',
