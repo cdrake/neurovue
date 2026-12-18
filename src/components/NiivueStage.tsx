@@ -1477,12 +1477,10 @@ export function NiivueStage({
       for (const annotation of nv.annotations ?? []) {
         if (!ids.has(annotation.id) || annotation.group !== 'shape') continue
         if (!isAutoLabel(annotation.text)) continue
-        const label = areaLabel(
-          annotation,
-          volume,
-          nv.annotationAreaIsGeometric,
-        )
-        if (label && label !== annotation.text)
+        // Null (a loop erased open) clears a stale area.
+        const label =
+          areaLabel(annotation, volume, nv.annotationAreaIsGeometric) ?? ''
+        if (label !== (annotation.text ?? ''))
           nv.setAnnotationText?.(annotation.id, label)
       }
     }
