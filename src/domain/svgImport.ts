@@ -9,6 +9,11 @@ export interface Polygon {
   outer: Point[]
   holes: Point[][]
 }
+/** One shape element; `slice` when an Export SVG layer says where it was drawn. */
+export interface ImportedShape {
+  polygons: Polygon[]
+  slice?: { sliceType: 0 | 1 | 2; mm: number }
+}
 
 /** Bounds what an untrusted file can make us hold (iOS memory is tight). */
 export const MAX_SVG_POINTS = 100_000
@@ -38,13 +43,16 @@ const SKIPPED = new Set([
  * inside an earlier one of the same element is its hole. A file Export SVG
  * didn't write is centred on `centre`, since its origin means nothing here.
  */
-export function svgPolygons(svg: string, centre: Point): Polygon[][] {
-  const exported = svg.includes('data-origin-mm')
-  const shapes: Polygon[][] = []
+export function svgPolygons(svg: string, centre: Point): ImportedShape[] {
+  const exported = /data-origin-mm|data-slice-mm/.test(svg)
+  const shapes: ImportedShape[] = []
   let pointCount = 0
-  const stack: { matrix: Matrix; skip: boolean }[] = [
-    { matrix: IDENTITY, skip: false },
-  ]
+  const stack: {
+    matrix: Matrix
+    skip: boolean
+    sliceType?: string
+    sliceMm?: string
+  }[] = [{ matrix: IDENTITY, skip: false }]
   const markup = svg.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, '')
   for (const tag of markup.matchAll(
     /<(\/?)([\w:-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g,
@@ -56,11 +64,16 @@ export function svgPolygons(svg: string, centre: Point): Polygon[][] {
     }
     const parent = stack[stack.length - 1]
     const attributes = parseAttributes(rawAttributes)
+    const sliceType = attributes['data-slice-type'] ?? parent.sliceType
+    const sliceMm = attributes['data-slice-mm'] ?? parent.sliceMm
     const skip =
       parent.skip ||
       SKIPPED.has(name) ||
-      attributes.display === 'none' ||
-      (name === 'g' && attributes.id === 'mask' && exported)
+      // Export SVG hides all but one slice's layer.
+      (attributes.display === 'none' && !attributes['data-slice-mm']) ||
+      (name === 'g' &&
+        (attributes.id === 'mask' || attributes.class === 'mask') &&
+        exported)
     const matrix = attributes.transform
       ? multiply(parent.matrix, parseTransform(attributes.transform))
       : parent.matrix
@@ -84,9 +97,19 @@ export function svgPolygons(svg: string, centre: Point): Polygon[][] {
         if (outer) outer.holes.push(ring)
         else polygons.push({ outer: ring, holes: [] })
       }
-      if (polygons.length) shapes.push(polygons)
+      if (polygons.length) {
+        const type = Number(sliceType)
+        const mm = Number(sliceMm)
+        shapes.push(
+          (type === 0 || type === 1 || type === 2) &&
+            sliceMm !== undefined &&
+            Number.isFinite(mm)
+            ? { polygons, slice: { sliceType: type, mm } }
+            : { polygons },
+        )
+      }
     }
-    if (!selfClosing) stack.push({ matrix, skip })
+    if (!selfClosing) stack.push({ matrix, skip, sliceType, sliceMm })
   }
   return exported ? shapes : centred(shapes, centre)
 }
@@ -100,12 +123,12 @@ export function pastedSVG(text: string): string | null {
     : null
 }
 
-function centred(shapes: Polygon[][], centre: Point): Polygon[][] {
+function centred(shapes: ImportedShape[], centre: Point): ImportedShape[] {
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
-  for (const polygons of shapes)
+  for (const { polygons } of shapes)
     for (const { outer } of polygons)
       for (const { x, y } of outer) {
         minX = Math.min(minX, x)
@@ -117,12 +140,13 @@ function centred(shapes: Polygon[][], centre: Point): Polygon[][] {
   const dy = centre.y - (minY + maxY) / 2
   const shift = (ring: Point[]) =>
     ring.map(({ x, y }) => ({ x: x + dx, y: y + dy }))
-  return shapes.map((polygons) =>
-    polygons.map(({ outer, holes }) => ({
+  return shapes.map((shape) => ({
+    ...shape,
+    polygons: shape.polygons.map(({ outer, holes }) => ({
       outer: shift(outer),
       holes: holes.map(shift),
     })),
-  )
+  }))
 }
 
 function parseAttributes(raw: string): Record<string, string> {
