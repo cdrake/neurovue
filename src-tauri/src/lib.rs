@@ -7,6 +7,8 @@ mod bonjour;
 mod bookmarks;
 #[cfg(desktop)]
 mod clipboard;
+#[cfg(windows)]
+mod ctrl_w;
 mod dataset;
 pub mod headless;
 #[cfg(desktop)]
@@ -1101,6 +1103,8 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
+    #[cfg(windows)]
+    let builder = builder.plugin(ctrl_w::init());
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
