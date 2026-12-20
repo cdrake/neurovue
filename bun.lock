@@ -6,9 +6,9 @@
       "name": "neurovue",
       "dependencies": {
         "@medview/neuroflow-react": "^0.3.0",
-        "@niivue/niivue": "1.0.0-rc.306",
-        "@niivue/nv-ext-tile": "1.0.0-rc.219",
-        "@niivue/nv-mcp": "1.0.0-rc.307",
+        "@niivue/niivue": "1.0.0-rc.308",
+        "@niivue/nv-ext-tile": "1.0.0-rc.221",
+        "@niivue/nv-mcp": "1.0.0-rc.309",
         "@niivue/uikit": "1.0.0-rc.259",
         "@tauri-apps/api": "~2.11.0",
         "@tauri-apps/plugin-dialog": "~2.7.1",
@@ -168,11 +168,11 @@
 
     "@niivue/geotiff-rs": ["@niivue/geotiff-rs@3.1.0-rc.2", "", { "dependencies": { "@petamoriken/float16": "^3.9.3", "lerc": "^3.0.0", "pako": "^2.0.4", "quick-lru": "^6.1.1", "web-worker": "^1.5.0", "xml-utils": "^1.10.2", "zstddec": "^0.2.0" } }, "sha512-DTgLPtoTHQK522ddNg/LSHYYc17qd77UoJQa6Eq4tpPQvXf5vmS2qITwuLJyhS+4b6xXeEuxrAKn9tofilCffA=="],
 
-    "@niivue/niivue": ["@niivue/niivue@1.0.0-rc.306", "", { "dependencies": { "@niivue/uikit": "^1.0.0-rc.259", "cbor-x": "^1.6.0", "clipper2-ts": "^2.0.1-13", "earcut": "^3.0.2", "gl-matrix": "^3.4.4", "nifti-reader-js": "^0.8.1" }, "peerDependencies": { "@webgpu/types": ">=0.1.69" } }, "sha512-rvE65YGpPVzPZP2moTMTW3zY0STFBlNErE0PCuHWxtHZCwhnpsz9/TjVK7+b+DkndWoRFXDFEK0pOtHSTqYRdA=="],
+    "@niivue/niivue": ["@niivue/niivue@1.0.0-rc.308", "", { "dependencies": { "@niivue/uikit": "^1.0.0-rc.259", "cbor-x": "^1.6.0", "clipper2-ts": "^2.0.1-13", "earcut": "^3.0.2", "gl-matrix": "^3.4.4", "nifti-reader-js": "^0.8.1" }, "peerDependencies": { "@webgpu/types": ">=0.1.69" } }, "sha512-Gba9PrsYLK/omomyuHnRaADGk1YbzChOdXEvNoR1brfdxMnffvAf5pbBF6CuyWPxTixBfHkHClSvGNMUWBUexA=="],
 
-    "@niivue/nv-ext-tile": ["@niivue/nv-ext-tile@1.0.0-rc.219", "", { "dependencies": { "@niivue/geotiff-rs": "3.1.0-rc.2", "@niivue/zarrita-rs": "0.7.5-rc.2" }, "peerDependencies": { "@niivue/dcm2niix": "^1.4.20261105-rc.3", "@niivue/niivue": "^1.0.0-rc.306" }, "optionalPeers": ["@niivue/dcm2niix"] }, "sha512-hDTwiEn3o6FNo8pdTacj0XKor2kXqyNPt9Tdx7fGhsD+XN0XmC/1YLU6Rbx15tywgsxg1Jt8BpdKvApg2HC2OA=="],
+    "@niivue/nv-ext-tile": ["@niivue/nv-ext-tile@1.0.0-rc.221", "", { "dependencies": { "@niivue/geotiff-rs": "3.1.0-rc.2", "@niivue/zarrita-rs": "0.7.5-rc.2" }, "peerDependencies": { "@niivue/dcm2niix": "^1.4.20261105-rc.3", "@niivue/niivue": "^1.0.0-rc.308" }, "optionalPeers": ["@niivue/dcm2niix"] }, "sha512-aTkjR/u9Erj/BMgR6XgWALaw8VYpf951rXMIr4c5pYIrV8+qDWPakPfuDaIPe/gDpmt3MEed/iLJE0m6o3Iy4w=="],
 
-    "@niivue/nv-mcp": ["@niivue/nv-mcp@1.0.0-rc.307", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.30.0", "zod": "^4.6.5" }, "peerDependencies": { "@niivue/niivue": "1.0.0-rc.306", "@niivue/uikit": "1.0.0-rc.259" }, "optionalPeers": ["@niivue/niivue", "@niivue/uikit"] }, "sha512-PrQX24fm8NrKDwqk+TXkVgWvl13Kj2vljstjdnh2kYzYrimNak1WAXvtg3gIJyawfjzpvSm644L44NFGojucDQ=="],
+    "@niivue/nv-mcp": ["@niivue/nv-mcp@1.0.0-rc.309", "", { "dependencies": { "@modelcontextprotocol/sdk": "^1.30.0", "zod": "^4.6.5" }, "peerDependencies": { "@niivue/niivue": "1.0.0-rc.308", "@niivue/uikit": "1.0.0-rc.259" }, "optionalPeers": ["@niivue/niivue", "@niivue/uikit"] }, "sha512-Lmf9ftCB3av5liNo4vdRKQqBF5+YP7s0n9+dOaULmYDJurAjus/frpvtsR/8KmnXBV0G3TGMGXJamThwXXwTVg=="],
 
     "@niivue/uikit": ["@niivue/uikit@1.0.0-rc.259", "", { "peerDependencies": { "@webgpu/types": ">=0.1.69" } }, "sha512-3D3DbvCyVtZfdGhJzx4gb12wn2V6jDNxI+Ufi9APvixeLGpXXkDL41f6jr7YNkeJb54DTtqnlkABQYJoMAMzSg=="],
 
