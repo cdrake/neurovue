@@ -90,7 +90,6 @@ import {
   type NiiVueLike,
   type NiivueRenderLayer,
   NiivueStage,
-  type ResolvedWindow,
   type StageSnapshot,
   type StageViewTarget,
   type ViewModeId,
@@ -180,6 +179,7 @@ import {
   planDrop,
   savePastedFile,
 } from './domain/droppedFiles'
+import { type ResolvedWindow, thresholdMax } from './domain/layerWindow'
 import {
   currentLayoutTier,
   type LayoutTier,
@@ -509,8 +509,10 @@ export function App(): JSX.Element {
               prev[id] &&
               prev[id].min === next[id].min &&
               prev[id].max === next[id].max &&
-              prev[id].robustMin === next[id].robustMin &&
-              prev[id].robustMax === next[id].robustMax,
+              prev[id].robustMax === next[id].robustMax &&
+              prev[id].dataMax === next[id].dataMax &&
+              prev[id].showAll?.min === next[id].showAll?.min &&
+              prev[id].showAll?.max === next[id].showAll?.max,
           )
         return unchanged ? prev : next
       })
@@ -4713,13 +4715,13 @@ function WindowControl({
   // The effective window NiiVue applied when none is set explicitly (its robust
   // auto range, or an overlay's auto-threshold). Shown so "auto" isn't a black
   // box — e.g. a stat overlay reveals the threshold it's hiding signal below.
-  // robustMin/robustMax (when present) are the "show all" / threshold-off target.
   resolved?: ResolvedWindow
   variant?: 'window' | 'threshold'
   onChange: (itemId: string, min: number, max: number) => void
   onReset: (itemId: string) => void
 }): JSX.Element {
   const isThreshold = variant === 'threshold'
+  const showAll = resolved?.showAll
   const heading = isThreshold ? 'Threshold' : 'Intensity window'
   const minLabel = isThreshold ? 'Threshold' : 'Min'
   const fmt = (value: number): string =>
@@ -4751,25 +4753,18 @@ function WindowControl({
   // blank Max means "up to the auto top", so fall back to the resolved max
   // rather than discarding the input — setting just a threshold is the common
   // case and must not look like a broken control.
-  const resolvedMax = resolved?.max
+  const min = minText.trim() ? Number(minText) : NaN
+  const typedMax = maxText.trim() ? Number(maxText) : NaN
+  const max =
+    isThreshold && resolved
+      ? thresholdMax(min, maxText.trim() ? typedMax : resolved.max, resolved)
+      : typedMax
   // biome-ignore lint/correctness/useExhaustiveDependencies: onChange/itemId are stable for a given layer; re-running on a new onChange identity would re-commit the same window every render.
   useEffect(() => {
-    if (!minText.trim()) return
-    const min = Number(minText)
-    if (!Number.isFinite(min)) return
-    const max = maxText.trim()
-      ? Number(maxText)
-      : isThreshold && Number.isFinite(resolvedMax)
-        ? (resolvedMax as number)
-        : NaN
-    if (Number.isFinite(max) && min < max) {
+    if (Number.isFinite(min) && Number.isFinite(max) && min < max)
       onChange(itemId, min, max)
-    }
-  }, [minText, maxText, resolvedMax, isThreshold])
-  const inverted =
-    minText.trim() !== '' &&
-    maxText.trim() !== '' &&
-    Number(minText) >= Number(maxText)
+  }, [min, max])
+  const inverted = min >= max
 
   return (
     <div className="nv-window-control">
@@ -4824,20 +4819,11 @@ function WindowControl({
           Min must be below Max; the window is unchanged.
         </p>
       ) : null}
-      {isThreshold &&
-      resolved &&
-      Number.isFinite(resolved.robustMin) &&
-      Number.isFinite(resolved.robustMax) ? (
+      {isThreshold && showAll ? (
         <button
           className="nv-window-showall"
-          onClick={() =>
-            onChange(
-              itemId,
-              resolved.robustMin as number,
-              resolved.robustMax as number,
-            )
-          }
-          title="Display the full robust range with no threshold"
+          onClick={() => onChange(itemId, showAll.min, showAll.max)}
+          title="Display every value, with no threshold"
           type="button"
         >
           Show all (no threshold)

@@ -759,15 +759,28 @@ async fn read_volume_file(path: String) -> Result<tauri::ipc::Response, String> 
 }
 
 /// Saves a volume NiiVue converted to NIfTI in the cache (cleared with it) and
-/// returns where. Same body as `write_file`, with a file name for the path.
+/// returns where. Same body as `write_file`, with a file name for the path; a
+/// folder in front of the name only picks the cache folder.
 #[tauri::command]
 async fn write_converted_volume(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let (name, bytes) = split_file_body(&request)?;
-    let dir = volumetric_server::cache_root().join("converted");
-    std::fs::create_dir_all(&dir).map_err(|error| format!("write_converted_volume: {error}"))?;
-    let path = dir.join(sanitize_share_name(name));
+    let path = converted_volume_path(name).ok_or("write_converted_volume: bad name")?;
+    std::fs::create_dir_all(path.parent().unwrap_or(&path))
+        .map_err(|error| format!("write_converted_volume: {error}"))?;
     std::fs::write(&path, bytes).map_err(|error| format!("write_converted_volume: {error}"))?;
     Ok(path.display().to_string())
+}
+
+fn converted_volume_path(name: &str) -> Option<std::path::PathBuf> {
+    let name = Path::new(name);
+    let folder = format!("{:016x}", volumetric_server::stable_path_hash(name.parent()?));
+    let file = sanitize_share_name(name.file_name()?.to_str()?);
+    Some(
+        volumetric_server::cache_root()
+            .join("converted")
+            .join(folder)
+            .join(file),
+    )
 }
 
 #[cfg(desktop)]
@@ -1378,4 +1391,20 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::converted_volume_path;
+
+    #[test]
+    fn same_named_sources_convert_into_their_own_folders() {
+        let path = |name| converted_volume_path(name).unwrap();
+        let a = path("/study/sub-01/brain.mgz/brain.nii");
+        let b = path("/study/sub-02/brain.mgz/brain.nii");
+        assert_eq!(a.file_name(), b.file_name());
+        assert_ne!(a.parent(), b.parent());
+        assert_eq!(a, path("/study/sub-01/brain.mgz/brain.nii"));
+        assert_eq!(converted_volume_path(".."), None);
+    }
 }
