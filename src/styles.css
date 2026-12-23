@@ -634,9 +634,10 @@ button {
    two never overlap (and the pane's own minimize button stays visible). */
 .nv-controls.is-floating {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  /* Fixed boxes ignore .nv-app's safe-area padding, so add it back. */
+  top: env(safe-area-inset-top);
+  right: env(safe-area-inset-right);
+  bottom: env(safe-area-inset-bottom);
   width: var(--controls-width);
   z-index: 61;
 }
@@ -1180,10 +1181,10 @@ button {
 
 .nv-niivue-pane.is-maximized {
   position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  right: var(--controls-width);
+  top: env(safe-area-inset-top);
+  left: env(safe-area-inset-left);
+  bottom: env(safe-area-inset-bottom);
+  right: calc(var(--controls-width) + env(safe-area-inset-right));
   z-index: 60;
   background: var(--panel);
 }
@@ -3394,6 +3395,12 @@ button {
 /* A landscape phone's drawer is too short to split three ways: it scrolls
    as a whole, and the volume list takes most of a screenful. */
 @media (pointer: coarse) and (max-height: 500px) {
+  /* The tool row takes its place (SHORT_TOUCH in stageControls.ts); the Layers
+     panel names the file. */
+  .nv-niivue-title {
+    display: none;
+  }
+
   .nv-volume-filter {
     display: flex;
     flex: none;
@@ -3433,8 +3440,9 @@ button {
 
   .nv-workbench.is-file-list-collapsed,
   .nv-workbench.is-controls-collapsed {
-    --file-list-width: 0;
-    --controls-width: 0;
+    /* With a unit: calc() rejects a bare 0. */
+    --file-list-width: 0px;
+    --controls-width: 0px;
   }
 
   .nv-sidebar,
@@ -3469,8 +3477,6 @@ button {
   }
   /* Floating over a maximized/presented pane, it stays a drawer; no topbar shows. */
   .nv-controls.is-floating {
-    top: env(safe-area-inset-top);
-    right: env(safe-area-inset-right);
     width: min(86vw, 340px);
   }
 
@@ -3679,12 +3685,12 @@ button {
 
   .nv-app.is-express .nv-controls.is-floating {
     right: auto;
-    left: 0;
+    left: env(safe-area-inset-left);
   }
 
   .nv-app.is-express .nv-niivue-pane.is-maximized {
-    right: 0;
-    left: var(--controls-width);
+    right: env(safe-area-inset-right);
+    left: calc(var(--controls-width) + env(safe-area-inset-left));
   }
 }
 
@@ -4070,14 +4076,11 @@ button {
   order: 1;
   flex: none;
   align-self: center;
-  margin: 6px 0 calc(6px + env(safe-area-inset-bottom));
+  margin: 6px 0;
   display: flex;
   align-items: center;
   gap: 4px;
-  width: min(
-    640px,
-    calc(100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))
-  );
+  width: min(640px, calc(100% - 24px));
   max-height: 40%;
   padding: 4px;
   border: 1px solid var(--line);

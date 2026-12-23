@@ -2,8 +2,10 @@ import { expect, test } from 'bun:test'
 import type { OverlayFrame } from '@niivue/niivue'
 import type { StageControlsState } from './stageControls'
 
-// A phone: coarse pointer, so 44 px controls.
-globalThis.matchMedia = (() => ({ matches: true })) as never
+// A phone: coarse pointer, so 44 px controls. `landscape` is the short query.
+const landscape = { matches: false }
+globalThis.matchMedia = ((query: string) =>
+  query.includes('max-height') ? landscape : { matches: true }) as never
 // Imported after: COARSE_POINTER is read at load. Its own copy, since another
 // test file may have loaded the module with a fine pointer.
 const coarseModule = './stageControls?coarse'
@@ -231,6 +233,7 @@ test('the tools fold away, and the slice slider gives way to them', () => {
 
 type Palette = {
   isShown: boolean
+  measure(): { reach: number } | null
   getLayout(): {
     y: number
     height: number
@@ -295,18 +298,34 @@ test("a short pane's Hide folds only the palette, leaving the tool row", () => {
   expect(buttons.ids).toContain('draw')
 })
 
-test("a landscape phone's palette clears the tool row, which keeps only the active tool", () => {
-  const { controls, buttons, palette } = drawingStage()
-  controls.drawOverlay({
-    bounds: { width: 750, height: 300 },
-    dpr: 1,
-  } as OverlayFrame)
-  expect(buttons.ids).not.toContain('magnify')
-  expect(buttons.ids).toEqual(expect.arrayContaining(['tools', 'draw', 'send']))
-  const rowBottom = Math.max(
-    ...buttons.ids.map((id) => (buttons.getLayout(id)?.y ?? 0) + 44),
-  )
-  expect(palette.getLayout()?.y ?? 0).toBeGreaterThan(rowBottom)
+test('a landscape phone leaves room to draw between its tools and palette', () => {
+  landscape.matches = true
+  try {
+    // An iPhone 17e's viewer beside the app's bars, then full screen.
+    for (const [width, height, room] of [
+      [750, 272, 70],
+      [750, 369, 120],
+    ]) {
+      const { controls, buttons, palette, tap } = drawingStage()
+      const frame = { bounds: { width, height }, dpr: 1 } as OverlayFrame
+      controls.drawOverlay(frame)
+      expect(buttons.ids).toEqual(['tools', 'draw'])
+      const toolsBottom = Math.max(
+        ...buttons.ids.map((id) => (buttons.getLayout(id)?.y ?? 0) + 44),
+      )
+      const reach = palette.measure()?.reach ?? 0
+      const top = (palette.getLayout()?.y ?? 0) - reach
+      expect(top - toolsBottom).toBeGreaterThanOrEqual(room)
+      // One tap away: the buttons that gave way.
+      tap('action', 'hide')
+      controls.drawOverlay(frame)
+      expect(buttons.ids).toEqual(
+        expect.arrayContaining(['clear-drawing', 'save-mask', 'send']),
+      )
+    }
+  } finally {
+    landscape.matches = false
+  }
 })
 
 test('a tall pane keeps Hide folding everything', () => {
