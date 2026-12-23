@@ -155,6 +155,8 @@ export async function convertToNifti(path: string): Promise<string> {
   const nifti = await nv.saveVolume({ filename: '' })
   if (!(nifti instanceof Uint8Array))
     throw new Error(`NiiVue couldn't read ${fileName(path)}.`)
-  const name = `${fileName(path).replace(/(\.[^.]+)?(\.gz)?$/i, '')}.nii`
+  // Under the source's own path, which gives each source its own folder: a
+  // folder is a dataset, and every subject's scan can be called brain.mgz.
+  const name = `${path}/${fileName(path).replace(/(\.[^.]+)?(\.gz)?$/i, '')}.nii`
   return invoke<string>('write_converted_volume', writeFileBody(name, nifti))
 }

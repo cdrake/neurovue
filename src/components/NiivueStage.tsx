@@ -51,6 +51,7 @@ import type {
   VolumeMetadata,
 } from '../domain/desktop'
 import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
+import { type ResolvedWindow, showAllWindow } from '../domain/layerWindow'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import { traceMaskSlice } from '../domain/maskTrace'
 import type { MeshLayer } from '../domain/meshes'
@@ -98,15 +99,6 @@ import { loadUIKitFont } from '../domain/uikitLayer'
 import { isEditableTarget } from './ControlsHelp'
 import { ShapeLabelMenu } from './ShapeLabelMenu'
 import { StageControlsMirror } from './StageControlsMirror'
-
-// The window NiiVue actually applied for a layer, plus the volume's robust
-// range (the "no threshold" target for a show-all reset).
-export interface ResolvedWindow {
-  min: number
-  max: number
-  robustMin?: number
-  robustMax?: number
-}
 
 /** A saved view's scene state, restored once its volumes have loaded. */
 export interface StageViewTarget {
@@ -309,13 +301,14 @@ export interface NiiVueLike {
   // Client (CSS) coordinates to canvas pixels, or null outside the canvas.
   clientToCanvas?(clientX: number, clientY: number): [number, number] | null
   // Loaded volumes, in the same order as the render layers. robustMin/robustMax
-  // are NiiVue's auto window (2nd/98th percentile); globalMax is the true peak;
+  // are NiiVue's auto window (2nd/98th percentile); globalMin/Max are the true extremes;
   // extentsMin/Max are the volume's world-space (mm) bounding box, used to flag
   // overlays that land in a different space than the base.
   volumes?: Array<{
     url?: string
     robustMin?: number
     robustMax?: number
+    globalMin?: number
     globalMax?: number
     extentsMin?: ArrayLike<number>
     extentsMax?: ArrayLike<number>
@@ -928,6 +921,9 @@ export function NiivueStage({
   // Each base volume's annotations (getAnnotationsJSON), kept across the
   // instance a reload replaces; seeded by an opened bundle.
   const annotationsByBaseRef = useRef(new Map<string, string>())
+  // Each base volume's drawing, kept the same way but gzipped (a mask is one
+  // byte per voxel) and by drawingKey; null when it couldn't be saved.
+  const drawingsByBaseRef = useRef(new Map<string, Promise<File | null>>())
   // A go-to that arrives while a viewer is loading waits for its volumes:
   // setCrosshairPos before then is lost (a bundle's slice, and so its shapes).
   const pendingCrosshairRef = useRef<{ mm: [number, number, number] } | null>(
@@ -1239,6 +1235,19 @@ export function NiivueStage({
         const annotations =
           primaryItem && annotationsByBaseRef.current.get(primaryItem.id)
         if (annotations) nv.loadAnnotationsJSON?.(annotations)
+        const keptDrawing =
+          primaryItem && drawingsByBaseRef.current.get(drawingKey(primaryItem))
+        if (keptDrawing) {
+          const drawing = await keptDrawing
+          const isRestored = drawing && (await nv.loadDrawing?.(drawing))
+          if (cancelled) return
+          if (!isRestored)
+            showMaskError(
+              new Error(
+                `Couldn't restore the drawing on ${primaryItem.label}.`,
+              ),
+            )
+        }
         isLoaded = true
         isAttachingRef.current = false
         const crosshair = pendingCrosshairRef.current
@@ -1292,6 +1301,13 @@ export function NiivueStage({
           primaryItem.id,
           localNv.getAnnotationsJSON?.() ?? '[]',
         )
+        const img = localNv.drawingVolume?.img
+        if (img) {
+          const key = drawingKey(primaryItem)
+          if (img.some(Boolean))
+            drawingsByBaseRef.current.set(key, keepDrawing(localNv))
+          else drawingsByBaseRef.current.delete(key)
+        }
       }
       // Always free this instance, even if a failed load already nulled nvRef.
       if (localNv) {
@@ -1351,13 +1367,10 @@ export function NiivueStage({
           resolved[layer.item.id] = {
             min: windowOption.calMin,
             max: windowOption.calMax,
-            // The robust range is the "no threshold" target for the show-all reset.
-            robustMin: Number.isFinite(volume?.robustMin)
-              ? volume?.robustMin
-              : undefined,
-            robustMax: Number.isFinite(volume?.robustMax)
-              ? volume?.robustMax
-              : undefined,
+            robustMax: volume?.robustMax,
+            dataMax: volume?.globalMax,
+            showAll:
+              volume && showAllWindow(volume, Boolean(layer.colormapNegative)),
           }
         }
         return (
@@ -1655,14 +1668,15 @@ export function NiivueStage({
   }, [loadedVersion, dpr])
 
   // Draw mode, once the volumes have loaded: refinement swaps in a finer
-  // volume, and a drawing must match the volume it was started on. A new
-  // viewer (another volume, or a layer added) starts without one.
+  // volume, and a drawing must match the volume it was started on.
   const isDrawActive = toolMode === 'draw' && !isRenderMode && loadedVersion > 0
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
   useEffect(() => {
     const nv = nvRef.current
     if (!nv || nv.drawIsEnabled === undefined) return
-    if (isDrawActive && !nv.drawingVolume) nv.createEmptyDrawing?.()
+    // While attaching, an empty drawing would cancel the kept one's load.
+    if (isDrawActive && !nv.drawingVolume && !isAttachingRef.current)
+      nv.createEmptyDrawing?.()
     nv.drawIsEnabled = isDrawActive
     nv.drawTool =
       isDrawActive && (drawTool === 'wand' || drawTool === 'bucket')
@@ -2065,6 +2079,7 @@ export function NiivueStage({
     annotationsByBaseRef.current = new Map(
       Object.entries(viewTarget.annotations),
     )
+    drawingsByBaseRef.current.clear()
     const nv = nvRef.current
     if (!nv?.volumes?.length || isAttachingRef.current) {
       pendingViewRef.current = viewTarget
@@ -3584,6 +3599,24 @@ function layerLoadSignature(layer: NiivueRenderLayer): string {
     .map((level) => `${level.level}:${level.raw ?? ''}`)
     .join(',')
   return `${layer.kind}:${layer.isAtlas ? 'atlas' : 'volume'}:${layer.item.id}:${layer.item.metadata}:${levels}`
+}
+
+/** Item ids repeat across datasets; this URL names one exact file. */
+function drawingKey(item: DesktopItem): string {
+  return item.brickTemplate ?? item.id
+}
+
+/** NiiVue copies the voxels before saveDrawing yields, so the viewer can be
+ *  destroyed right after this call. */
+async function keepDrawing(nv: NiiVueLike): Promise<File | null> {
+  try {
+    const bytes = await nv.saveDrawing?.('')
+    return bytes instanceof Uint8Array
+      ? new File([await gzip(bytes)], 'drawing.nii.gz')
+      : null
+  } catch {
+    return null
+  }
 }
 
 function layerStackLabel(layers: NiivueRenderLayer[]): string {

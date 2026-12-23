@@ -5007,7 +5007,7 @@ fn write_preview_to_disk(path: &FsPath, bytes: &[u8]) {
     }
 }
 
-fn stable_path_hash(path: &FsPath) -> u64 {
+pub(crate) fn stable_path_hash(path: &FsPath) -> u64 {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     hasher.finish()

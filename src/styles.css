@@ -3354,7 +3354,7 @@ button {
 
   .nv-workbench {
     --file-list-width: minmax(184px, 22vw);
-    --controls-width: minmax(222px, 30vw);
+    --controls-width: max(222px, 30vw);
   }
 
   .nv-split-workspace {
