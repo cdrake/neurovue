@@ -2026,8 +2026,10 @@ pub fn crop_block(
             .and_then(|name| name.to_str())
             .unwrap_or("volume"),
     );
+    // The hash keeps same-named scans from overwriting each other's blocks.
+    let source_hash = stable_path_hash(&source);
     let dest = dir.join(format!(
-        "{stem}_block_{}-{}-{}_{}x{}x{}.nii",
+        "{stem}_{source_hash:016x}_block_{}-{}-{}_{}x{}x{}.nii",
         start[0], start[1], start[2], size[0], size[1], size[2]
     ));
     // The same block again: show the one already open.
@@ -6742,6 +6744,35 @@ mod tests {
         assert_eq!(all.volumes.len(), 20);
         assert_eq!(all.stats.total_discovered, 21);
         assert!(!all.stats.truncated);
+    }
+
+    #[test]
+    fn same_named_scans_keep_their_own_blocks() {
+        let root = scratch_dir("same-named-blocks");
+        for (subject, fill) in [("sub-01", 1), ("sub-02", 2)] {
+            let dir = root.join(subject);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("brain.nii"), nifti_bytes([4, 4, 4], fill)).unwrap();
+        }
+        let handle = new_handle(VolumeDiscovery {
+            root: None,
+            volumes: Vec::new(),
+            stats: DiscoveryStats::default(),
+        });
+        open_dataset_root(&handle, &root).unwrap();
+        let corners = [[-100.0; 3], [100.0; 3]];
+        let blocks = ["sub-01__brain", "sub-02__brain"].map(|id| {
+            let block = crop_block(&handle, id, &corners).unwrap();
+            let volumes = lock_recover(&handle.volumes);
+            let volume = volumes.iter().find(|volume| volume.id == block).unwrap();
+            volume.source_path.clone().unwrap()
+        });
+        let voxels = blocks.each_ref().map(|path| fs::read(path).unwrap()[352]);
+        for path in &blocks {
+            let _ = fs::remove_file(path);
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(voxels, [1, 2]);
     }
 
     #[test]
