@@ -5,6 +5,12 @@ const { spawnSync } = require('node:child_process')
 
 const root = path.resolve(__dirname, '..')
 const binariesDir = path.join(root, 'src-tauri', 'binaries')
+// The release CI ships with, so a local build can't bundle another one.
+const tag =
+  process.env.NIIMATH_RELEASE_TAG ||
+  /NIIMATH_RELEASE_TAG:\s*(\S+)/.exec(
+    fs.readFileSync(path.join(root, '.github/workflows/build.yml'), 'utf8'),
+  )[1]
 const force =
   process.argv.includes('--force') || process.env.NIIMATH_FORCE === '1'
 
@@ -77,13 +83,21 @@ function stageAliases() {
   }
 }
 
-if (!force && fs.existsSync(executablePath)) {
+function stagedTag() {
+  try {
+    return JSON.parse(fs.readFileSync(metadataPath, 'utf8')).release
+  } catch {
+    return null
+  }
+}
+
+if (!force && fs.existsSync(executablePath) && stagedTag() === tag) {
   stageAliases()
-  console.log(`niimath sidecar already present at ${executablePath}`)
+  console.log(`niimath ${tag} already present at ${executablePath}`)
   process.exit(0)
 }
 
-function request(url, headers = {}, redirects = 5) {
+function request(url, redirects = 5) {
   return new Promise((resolve, reject) => {
     const requestUrl = new URL(url)
     const req = https.get(
@@ -91,7 +105,6 @@ function request(url, headers = {}, redirects = 5) {
       {
         headers: {
           'User-Agent': 'neurovue-ensure-niimath',
-          ...headers,
         },
       },
       (res) => {
@@ -108,7 +121,6 @@ function request(url, headers = {}, redirects = 5) {
           resolve(
             request(
               new URL(res.headers.location, requestUrl).toString(),
-              headers,
               redirects - 1,
             ),
           )
@@ -131,25 +143,6 @@ function request(url, headers = {}, redirects = 5) {
 
     req.on('error', reject)
   })
-}
-
-async function getLatestTag() {
-  if (process.env.NIIMATH_RELEASE_TAG) return process.env.NIIMATH_RELEASE_TAG
-
-  const res = await request(
-    'https://api.github.com/repos/rordenlab/niimath/releases/latest',
-    {
-      Accept: 'application/vnd.github.v3+json',
-    },
-  )
-
-  let body = ''
-  for await (const chunk of res) body += chunk
-
-  const payload = JSON.parse(body)
-  if (!payload.tag_name)
-    throw new Error('Latest niimath release did not include tag_name.')
-  return payload.tag_name
 }
 
 async function download(url, destination) {
@@ -210,7 +203,6 @@ function findExecutable(dir, exe) {
 }
 
 async function main() {
-  const tag = await getLatestTag()
   const zipPath = path.join(binariesDir, target.zip)
   const extractDir = path.join(binariesDir, `.niimath-${target.triple}`)
   const downloadUrl = `https://github.com/rordenlab/niimath/releases/download/${tag}/${target.zip}`

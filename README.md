@@ -36,8 +36,8 @@ changes, `bun link` a local checkout of [niivue/mono](https://github.com/niivue/
 packages.
 
 `tauri dev` and `tauri build` prepare a Tauri sidecar for
-`niimath` by downloading the latest platform release from
-`rordenlab/niimath`. To refresh an already staged binary, run:
+`niimath` by downloading the `rordenlab/niimath` release pinned as
+`NIIMATH_RELEASE_TAG` in `.github/workflows/build.yml`. To download it again, run:
 
 ```sh
 bun run ensure-niimath --force
