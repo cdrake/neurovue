@@ -3060,7 +3060,28 @@ async fn raw_volume(
     let volume = find_signed_volume(&state, &path.vol_id, &path.sig)?;
     let path = volume.source_path.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     check_source_ceiling(path, max_source_voxels())?;
-    stream_volume_file(path).await
+    stream_full_volume(&state, volume).await
+}
+
+/// Level 0: the source file, or a copy NiiVue can read when it holds 64-bit
+/// integers.
+async fn stream_full_volume(
+    state: &AppState,
+    volume: VolumeEntry,
+) -> Result<Response, StatusCode> {
+    let path = if matches!(volume.dtype.as_str(), "int64" | "uint64") {
+        let dataset_root = current_dataset_root(state);
+        let locks = state.pyramid_locks.clone();
+        tokio::task::spawn_blocking(move || {
+            ensure_narrowed_nifti(&volume, &locks, dataset_root.as_deref())
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
+    } else {
+        volume.source_path.ok_or(StatusCode::NOT_FOUND)?
+    };
+    stream_volume_file(&path).await
 }
 
 /// The page decodes a served source whole, and every level is built from it,
@@ -3120,19 +3141,18 @@ async fn raw_level_volume(
     let level = clamp_pyramid_level(path.level, volume.shape);
     let source = volume.source_path.clone().ok_or(StatusCode::NOT_FOUND)?;
     check_source_ceiling(&source, max_source_voxels())?;
-    let path = if level == 0 {
-        source
-    } else {
-        // Building a level decodes and resamples the whole volume; keep it off
-        // the async workers so other routes (and /rpc) stay responsive.
-        let locks = state.pyramid_locks.clone();
-        tokio::task::spawn_blocking(move || {
-            ensure_downsampled_nifti(&volume, level, &locks, dataset_root.as_deref())
-        })
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
-    };
+    if level == 0 {
+        return stream_full_volume(&state, volume).await;
+    }
+    // Building a level decodes and resamples the whole volume; keep it off
+    // the async workers so other routes (and /rpc) stay responsive.
+    let locks = state.pyramid_locks.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        ensure_downsampled_nifti(&volume, level, &locks, dataset_root.as_deref())
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
     stream_volume_file(&path).await
 }
 
@@ -3623,9 +3643,10 @@ pub(crate) fn iso8601_utc_now() -> String {
 
 const DEFAULT_MAX_VOLUMES: usize = 512;
 const MAX_PYRAMID_LEVEL: u8 = 3;
-// v4: levels carry an affine scaled to their voxel size.
-const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v4";
-const PREVIEW_DISK_CACHE_NAME: &str = "preview-cache-v2";
+// v5: levels of a big-endian source keep its affine.
+const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v5";
+// v3: previews are drawn right- and front-up, whatever the storage order.
+const PREVIEW_DISK_CACHE_NAME: &str = "preview-cache-v3";
 
 struct VolumeDiscovery {
     root: Option<PathBuf>,
@@ -3657,6 +3678,7 @@ struct NiftiHeader {
     vox_offset: usize,
     scl_slope: f32,
     scl_inter: f32,
+    flipped: [bool; 3],
 }
 
 fn max_volume_count() -> usize {
@@ -4439,6 +4461,25 @@ fn parse_nifti_header(header: &[u8; 348]) -> Option<NiftiHeader> {
         vox_offset,
         scl_slope,
         scl_inter,
+        flipped: flipped_axes(&nifti_affine(header)),
+    })
+}
+
+/// Whether each voxel axis runs toward the left, back or feet, judged by the
+/// world axis it lies closest to.
+fn flipped_axes(affine: &[[f64; 4]; 3]) -> [bool; 3] {
+    std::array::from_fn(|axis| {
+        let along = affine.map(|row| row[axis]);
+        along
+            .into_iter()
+            .fold(0.0_f64, |best, value| {
+                if value.abs() > best.abs() {
+                    value
+                } else {
+                    best
+                }
+            })
+            .is_sign_negative()
     })
 }
 
@@ -4566,6 +4607,88 @@ fn ensure_downsampled_nifti(
     build_pyramid_levels(volume, &targets, locks, dataset_root)?;
 
     cache_path.is_file().then_some(cache_path)
+}
+
+/// A cached copy of a 64-bit integer source as int32, or float64 when a value
+/// doesn't fit; NiiVue reads neither int64 nor uint64.
+fn ensure_narrowed_nifti(
+    volume: &VolumeEntry,
+    locks: &PyramidLocks,
+    dataset_root: Option<&FsPath>,
+) -> Option<PathBuf> {
+    let cache_path = downsampled_nifti_cache_path(volume, 0, dataset_root)?;
+    let lock = pyramid_lock_for(locks, &source_signature(volume)?);
+    let _guard = lock_recover(&lock);
+    if cache_path.is_file() {
+        return Some(cache_path);
+    }
+
+    let (header, mut bytes) = read_nifti_file(volume.source_path.as_ref()?)?;
+    let start = header.vox_offset;
+    let (datatype, bitpix) = match (header.datatype_code, header.little_endian) {
+        (1024, true) => narrow_int64::<true, true>(&mut bytes, start),
+        (1024, false) => narrow_int64::<true, false>(&mut bytes, start),
+        (1280, true) => narrow_int64::<false, true>(&mut bytes, start),
+        (1280, false) => narrow_int64::<false, false>(&mut bytes, start),
+        _ => return None,
+    }?;
+    let narrowed: &mut [u8; 348] = bytes.get_mut(..348)?.try_into().ok()?;
+    put_header_i16(narrowed, 70, datatype, header.little_endian);
+    put_header_i16(narrowed, 72, bitpix, header.little_endian);
+
+    fs::create_dir_all(cache_path.parent()?).ok()?;
+    let temp_path = cache_path.with_extension(format!("nii.tmp.{}", std::process::id()));
+    if fs::write(&temp_path, &bytes).is_err() || fs::rename(&temp_path, &cache_path).is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return None;
+    }
+    Some(cache_path)
+}
+
+/// Narrows the voxels from `start` in place, so a large volume is held once.
+/// Returns the new NIfTI datatype and bitpix.
+fn narrow_int64<const SIGNED: bool, const LITTLE: bool>(
+    bytes: &mut Vec<u8>,
+    start: usize,
+) -> Option<(i16, i16)> {
+    let decode = |raw: [u8; 8]| -> i128 {
+        let value = if LITTLE {
+            u64::from_le_bytes(raw)
+        } else {
+            u64::from_be_bytes(raw)
+        };
+        if SIGNED {
+            i128::from(value as i64)
+        } else {
+            i128::from(value)
+        }
+    };
+    let voxels = bytes.get_mut(start..)?;
+    let fits = voxels
+        .chunks_exact(8)
+        .all(|raw| i32::try_from(decode(raw.try_into().unwrap())).is_ok());
+    if !fits {
+        for raw in voxels.chunks_exact_mut(8) {
+            let value = decode((&*raw).try_into().unwrap()) as f64;
+            raw.copy_from_slice(&if LITTLE {
+                value.to_le_bytes()
+            } else {
+                value.to_be_bytes()
+            });
+        }
+        return Some((64, 64));
+    }
+    let count = voxels.len() / 8;
+    for index in 0..count {
+        let value = decode(voxels[index * 8..index * 8 + 8].try_into().unwrap()) as i32;
+        voxels[index * 4..index * 4 + 4].copy_from_slice(&if LITTLE {
+            value.to_le_bytes()
+        } else {
+            value.to_be_bytes()
+        });
+    }
+    bytes.truncate(start + count * 4);
+    Some((8, 32))
 }
 
 /// Decode the source NIfTI once and write any of `targets` not already cached.
@@ -4856,13 +4979,21 @@ fn dataset_segment(dataset_root: Option<&FsPath>) -> String {
             let name = root
                 .file_name()
                 .and_then(|name| name.to_str())
-                .map(sanitize_cache_component)
+                .map(cache_label)
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "dataset".to_string());
             format!("{}-{:016x}", name, stable_path_hash(root))
         }
         None => "default".to_string(),
     }
+}
+
+/// A readable cache-name prefix. Names are capped at 255 bytes and BIDS ids run
+/// long; the hashes that follow keep each cache distinct.
+fn cache_label(value: &str) -> String {
+    let mut label = sanitize_cache_component(value);
+    label.truncate(80);
+    label
 }
 
 fn source_cache_signature(id: &str, source_path: &FsPath, header: &NiftiHeader) -> Option<String> {
@@ -4876,7 +5007,7 @@ fn source_cache_signature(id: &str, source_path: &FsPath, header: &NiftiHeader) 
     let content_hash = file_content_hash(source_path)?;
     Some(format!(
         "{}-{}-{}-{:016x}-{}-{:016x}",
-        sanitize_cache_component(id),
+        cache_label(id),
         metadata.len(),
         modified,
         content_hash,
@@ -4940,7 +5071,7 @@ fn source_signature(volume: &VolumeEntry) -> Option<String> {
         .unwrap_or(0);
     Some(format!(
         "{}-{}-{}-{:016x}-{}x{}x{}-{}-{:016x}",
-        sanitize_cache_component(&volume.id),
+        cache_label(&volume.id),
         metadata.len(),
         modified,
         file_content_hash(source_path)?,
@@ -5195,6 +5326,17 @@ fn write_nifti_f32(
     }
 
     let mut header = *source_header;
+    if !header_is_little_endian(source_header) {
+        // qfac, the display range, and the qform and sform with their codes.
+        for field in [76..80, 124..132, 256..328] {
+            for value in header[field].chunks_exact_mut(4) {
+                value.reverse();
+            }
+        }
+        for code in header[252..256].chunks_exact_mut(2) {
+            code.reverse();
+        }
+    }
     write_i32_header(&mut header, 0, 348);
     write_i16_header(&mut header, 40, 3);
     write_i16_header(&mut header, 42, shape[0] as i16);
@@ -5358,32 +5500,37 @@ fn render_slice_bmp(
         return None;
     }
 
-    let mut values = Vec::with_capacity(region.width.checked_mul(region.height)?);
-    for row in 0..region.height {
-        let image_row = region.y.checked_add(row)?;
-        for col in 0..region.width {
-            let image_col = region.x.checked_add(col)?;
-            let voxel_index = match axis {
-                "axial" => {
-                    let x = image_col;
-                    let y = native_height - 1 - image_row;
-                    let z = slice_index.min(dim_z.saturating_sub(1));
-                    voxel_linear_index(x, y, z, dim_x, dim_y)?
-                }
-                "coronal" => {
-                    let x = image_col;
-                    let y = slice_index.min(dim_y.saturating_sub(1));
-                    let z = native_height - 1 - image_row;
-                    voxel_linear_index(x, y, z, dim_x, dim_y)?
-                }
-                "sagittal" => {
-                    let x = slice_index.min(dim_x.saturating_sub(1));
-                    let y = image_col;
-                    let z = native_height - 1 - image_row;
-                    voxel_linear_index(x, y, z, dim_x, dim_y)?
-                }
-                _ => return None,
+    // The voxel axes across, up and through the image. Right, front and top of
+    // the head go right and up, as the viewer shows them.
+    let (across, up, through) = match axis {
+        "axial" => (0, 1, 2),
+        "coronal" => (0, 2, 1),
+        _ => (1, 2, 0),
+    };
+    let dims = [dim_x, dim_y, dim_z];
+    let strides = [1, dim_x, dim_x * dim_y];
+    let slice_start = slice_index.min(dims[through] - 1) * strides[through];
+    let columns: Vec<usize> = (region.x..region.x + region.width)
+        .map(|col| {
+            let voxel = if header.flipped[across] {
+                native_width - 1 - col
+            } else {
+                col
             };
+            voxel * strides[across]
+        })
+        .collect();
+
+    let mut values = Vec::with_capacity(region.width.checked_mul(region.height)?);
+    for image_row in region.y..region.y + region.height {
+        let voxel = if header.flipped[up] {
+            image_row
+        } else {
+            native_height - 1 - image_row
+        };
+        let row_start = slice_start + voxel * strides[up];
+        for column in &columns {
+            let voxel_index = row_start + column;
             values.push(sample_nifti_value(data, header, voxel_index)?);
         }
     }
@@ -6382,6 +6529,120 @@ mod tests {
         drop(file);
         let (_, bytes) = read_nifti_file(&path).unwrap();
         assert!(bytes.len() <= 64 * 16 + (1 << 20));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A 2x2x2 64-bit integer volume, in either byte order.
+    fn int64_nifti(datatype: i16, values: [u64; 8], little: bool) -> Vec<u8> {
+        let mut header: [u8; 348] = nifti_bytes([2, 2, 2], 0)[..348].try_into().unwrap();
+        header[70..72].copy_from_slice(&datatype.to_le_bytes());
+        header[72..74].copy_from_slice(&64_i16.to_le_bytes());
+        header[254..256].copy_from_slice(&1_i16.to_le_bytes());
+        for (offset, value) in [(280, -1.0_f32), (300, 1.0), (320, 1.0)] {
+            header[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        if !little {
+            header[0..4].reverse();
+            for range in [40..48, 70..74, 252..256] {
+                header[range].chunks_exact_mut(2).for_each(<[u8]>::reverse);
+            }
+            for range in [80..92, 108..120, 280..328] {
+                header[range].chunks_exact_mut(4).for_each(<[u8]>::reverse);
+            }
+        }
+        let mut bytes = header.to_vec();
+        bytes.extend_from_slice(&[0; 4]);
+        for value in values {
+            bytes.extend(if little {
+                value.to_le_bytes()
+            } else {
+                value.to_be_bytes()
+            });
+        }
+        bytes
+    }
+
+    #[test]
+    fn int64_voxels_are_narrowed_to_a_type_niivue_reads() {
+        let labels = [0, 1, 2, 3, 4, 5, -7_i64 as u64, 312_782_640];
+        for little in [true, false] {
+            let mut bytes = int64_nifti(1024, labels, little);
+            let narrowed = if little {
+                narrow_int64::<true, true>(&mut bytes, 352)
+            } else {
+                narrow_int64::<true, false>(&mut bytes, 352)
+            };
+            assert_eq!(narrowed, Some((8, 32)));
+            let read: Vec<i32> = bytes[352..]
+                .chunks_exact(4)
+                .map(|raw| read_i32_value(raw, little).unwrap())
+                .collect();
+            assert_eq!(read, [0, 1, 2, 3, 4, 5, -7, 312_782_640]);
+        }
+
+        // Read as signed, this would be negative.
+        let mut bytes = int64_nifti(1280, [1 << 63; 8], true);
+        assert_eq!(
+            narrow_int64::<false, true>(&mut bytes, 352),
+            Some((64, 64))
+        );
+        assert_eq!(
+            read_f64_value(&bytes[352..], true),
+            Some(2.0_f64.powi(63))
+        );
+    }
+
+    #[test]
+    fn previews_put_the_patients_right_on_the_right() {
+        let dir = scratch_dir("preview-sides");
+        for little in [true, false] {
+            // Voxel x runs right to left; only the first (rightmost) is bright.
+            let path = dir.join(format!("las-{little}.nii"));
+            fs::write(&path, int64_nifti(1024, [9, 0, 9, 0, 9, 0, 9, 0], little)).unwrap();
+            let decoded = decode_nifti_voxels(&path).unwrap();
+            assert_eq!(decoded.header.flipped, [true, false, false]);
+
+            // A level is little-endian whatever its source was.
+            let source: [u8; 348] = fs::read(&path).unwrap()[..348].try_into().unwrap();
+            let level = dir.join("level.nii");
+            write_nifti_f32(&level, &source, [1, 1, 1], [2.0; 3], &[0.0]).unwrap();
+            let level = decode_nifti_voxels(&level).unwrap();
+            assert_eq!(level.header.flipped, [true, false, false]);
+
+            let volume = volume_entry(&path, &dir).unwrap();
+            let full = ImageRegion {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            };
+            let bmp = render_slice_bmp(
+                &volume,
+                "axial",
+                0,
+                full,
+                "full",
+                Some(0),
+                &Default::default(),
+                &Default::default(),
+                None,
+            )
+            .unwrap();
+            // The last row: two 3-byte pixels, padded to 8.
+            let row = &bmp[bmp.len() - 8..];
+            assert!(row[0] < row[3], "{row:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_bids_names_still_get_a_pyramid() {
+        let dir = scratch_dir("long-name");
+        let path = dir.join(format!("sub-01_{}_bold.nii", "desc-preproc_".repeat(16)));
+        write_nifti(&path, [4, 4, 4], 7);
+        let header = parse_nifti_header(&peek_nifti_header_bytes(&path).unwrap()).unwrap();
+        let signature = source_cache_signature(&volume_id(&path, &dir), &path, &header).unwrap();
+        assert!(signature.len() <= 255, "{}", signature.len());
         let _ = fs::remove_dir_all(&dir);
     }
 
