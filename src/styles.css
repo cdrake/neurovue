@@ -1643,8 +1643,12 @@ button {
 }
 
 .nv-slide-display > :first-child label {
-  display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.nv-slide-display > :first-child input {
+  flex: 1 1 7rem;
 }
 
 .nv-slide-display .nv-slide-channels {
