@@ -62,6 +62,8 @@ const AMBER: RGBA = [0.843, 0.651, 0.259, 1]
 const AMBER_LINE: RGBA = [0.843, 0.651, 0.259, 0.32]
 const MUTED: RGBA = [0.651, 0.631, 0.561, 1]
 export const INK: RGBA = [0.941, 0.933, 0.886, 1]
+/** Ruler and shape labels on scans and slides, in CSS px. */
+export const LABEL_SIZE = 22
 const DIM: RGBA = [0.651, 0.631, 0.561, 0.4]
 
 // A finger needs Apple's 44 pt minimum target; a mouse keeps the compact

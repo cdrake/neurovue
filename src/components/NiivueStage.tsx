@@ -83,6 +83,7 @@ import {
 import {
   COARSE_POINTER,
   DRAW_COLORS,
+  LABEL_SIZE,
   StageControls,
   type StageControlsActions,
   type StageControlsState,
@@ -3628,7 +3629,7 @@ export function styleAnnotations(nv: NiiVueLike, dpr: number): void {
   nv.rulerTickLength = 6 * dpr
   nv.rulerTickGap = 0
   nv.rulerLabelStyle = 'along'
-  nv.rulerFontSize = 22
+  nv.rulerFontSize = LABEL_SIZE
 }
 
 /** NiiVue copies the voxels before saveDrawing yields, so the viewer can be

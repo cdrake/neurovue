@@ -17,18 +17,19 @@ import {
   UIKitTextOverlay,
 } from '@niivue/uikit'
 import type { SlideShapeHistory } from './slideShapes'
-import { DRAW_COLORS, hexColor, INK } from './stageControls'
+import { DRAW_COLORS, hexColor, LABEL_SIZE } from './stageControls'
 
 type Frame = Parameters<UIKitLineOverlay['drawOverlay']>[0]
 
 // CSS px.
 const LINE_WIDTH = 2
-const TEXT_SIZE = 13
-// Outlined over the tissue, with no backing.
-const RULER_TEXT_SIZE = 16
+const TEXT_OUTLINE = 2
 const PAD = 4
-const LABEL_BACK = [0.067, 0.067, 0.059, 0.85]
 const HANDLE_EDGE = [0.2, 0.2, 0.2, 1]
+
+// A shape larger than the view labels its edge.
+const onCanvas = (at: number, size: number, room: number) =>
+  Math.max(0, Math.min(at, room - size))
 
 /**
  * A slide's shapes drawn with UIKit, each in its pen's colour; NiiVue's own
@@ -73,7 +74,12 @@ export class SlideShapeLayer {
     const lines: LineData[] = []
     const rects: RectData[] = []
     const texts: UIKitTextItem[] = []
-    const labels: ReturnType<typeof slideOverlayContent>['labels'] = []
+    const { bounds } = frame
+    const metrics = this.font?.metrics
+    const sizePx = LABEL_SIZE * dpr
+    const outlineWidthPx = TEXT_OUTLINE * dpr
+    const pad = PAD * dpr
+    const labelHeight = sizePx + 2 * pad
     for (const { value, css } of DRAW_COLORS) {
       const shapes = this.history.drawn.filter(({ pen }) => pen === value)
       const isDrafting = draft !== null && value === this.history.pen
@@ -111,10 +117,10 @@ export class SlideShapeLayer {
           b: [ex, ey],
           length: distance < 1 ? distance * 1000 : distance,
           label: label ?? `${distance.toFixed(2)} mm`,
-          sizePx: RULER_TEXT_SIZE * dpr,
-          textOutlineWidthPx: 2 * dpr,
+          sizePx,
+          textOutlineWidthPx: outlineWidthPx,
           lineColor: color,
-          textColor: INK,
+          textColor: color,
           thickness: width,
           tickLength: 4 * dpr,
         })
@@ -135,44 +141,27 @@ export class SlideShapeLayer {
           }),
         )
       }
-      labels.push(...content.labels)
+      if (!metrics) continue
+      for (const { x, y, text, anchor } of content.labels) {
+        const [ax, ay] = anchor ?? [0, 1]
+        const labelWidth = measureWidth(metrics, text, sizePx) + 2 * pad
+        texts.push({
+          str: text,
+          x: onCanvas(x - ax * labelWidth, labelWidth, bounds.width) + pad,
+          y:
+            onCanvas(y - ay * labelHeight, labelHeight, bounds.height) +
+            pad +
+            sizePx * 0.85,
+          sizePx,
+          color,
+          outlineWidthPx,
+        })
+      }
     }
 
     this.lines.setLines(lines)
     this.lines.drawOverlay(frame)
-    if (this.font && this.text) {
-      const sizePx = TEXT_SIZE * dpr
-      const pad = PAD * dpr
-      const height = sizePx + 2 * pad
-      const { metrics } = this.font
-      for (const { x, y, text, anchor } of labels) {
-        const [ax, ay] = anchor ?? [0, 1]
-        const width = measureWidth(metrics, text, sizePx) + 2 * pad
-        // Kept on the canvas: a shape larger than the view labels its edge.
-        const fit = (at: number, size: number, room: number) =>
-          Math.max(0, Math.min(at, room - size))
-        const left = fit(x - ax * width, width, frame.bounds.width)
-        const top = fit(y - ay * height, height, frame.bounds.height)
-        rects.push(
-          buildRect({
-            x: left,
-            y: top,
-            width,
-            height,
-            radius: pad,
-            fill: LABEL_BACK,
-          }),
-        )
-        texts.push({
-          str: text,
-          x: left + pad,
-          y: top + pad + sizePx * 0.85,
-          sizePx,
-          color: INK,
-        })
-      }
-      this.text.setItems(texts)
-    }
+    this.text?.setItems(texts)
     this.rects.setRects(rects)
     this.rects.drawOverlay(frame)
     this.text?.drawOverlay(frame)
