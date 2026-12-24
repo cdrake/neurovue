@@ -3376,7 +3376,9 @@ async function loadRenderVolumeLods({
 
     const volumes = await Promise.all(
       stackLevels.map(async ({ layer, levels: layerLevels }, layerIndex) => {
-        const layerLevel = layerLevels[Math.min(index, layerLevels.length - 1)]
+        // Counted from the finest, so every layer ends at full resolution.
+        const layerLevel =
+          layerLevels[Math.max(0, layerLevels.length - levels.length + index)]
         let source: string | File = layerLevel.url
         if (layerIndex === 0 && prefetch && prefetch.url === layerLevel.url) {
           try {
