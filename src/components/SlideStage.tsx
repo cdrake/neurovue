@@ -66,6 +66,7 @@ import {
 } from '../domain/stageControls'
 import { pastedSVG } from '../domain/svgImport'
 import { loadUIKitFont } from '../domain/uikitLayer'
+import { useToolKeys } from '../hooks/useToolKeys'
 import { isEditableTarget } from './ControlsHelp'
 import { ShapeLabelMenu } from './ShapeLabelMenu'
 import { StageControlsMirror } from './StageControlsMirror'
@@ -457,10 +458,18 @@ export function SlideStage({
     function onDown(event: PointerEvent): void {
       window.clearTimeout(timer)
       press = null
-      if (mode === 'draw' && view.controller && event.isPrimary)
-        view.controller.primaryDragMode = ink.isPanning(event)
-          ? DRAG_MODE.pan
-          : DRAG_MODE.none
+      if (mode === 'draw' && view.controller) {
+        if (event.pointerType === 'touch' && ink.isPencilDown) {
+          event.stopPropagation()
+          return
+        }
+        // A palm already resting was panning.
+        if (event.pointerType === 'pen') view.controller.cancelGesture()
+        if (event.isPrimary)
+          view.controller.primaryDragMode = ink.isPanning(event)
+            ? DRAG_MODE.pan
+            : DRAG_MODE.none
+      }
       if (mode !== 'shapes' && mode !== 'measure') return
       const at = { x: event.clientX, y: event.clientY }
       if (live?.controls?.isOverControl(at.x, at.y)) return
@@ -614,18 +623,19 @@ export function SlideStage({
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  // Escape puts the tool away, as on a scan.
-  const isBusy = mode !== null || isDisplayOpen
-  useEffect(() => {
-    if (!isBusy) return
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || isEditableTarget(event.target)) return
+  useToolKeys(mode !== null || isDisplayOpen, {
+    leave: () => {
       setMode(null)
       setIsDisplayOpen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isBusy])
+    },
+    undo: () => {
+      if (mode === 'draw') live?.ink.undo()
+      else if (mode) live?.history.undo()
+    },
+    redo: () => {
+      if (mode && mode !== 'draw') live?.history.redo()
+    },
+  })
 
   // An Apple Pencil's double-tap or squeeze, as the person set it.
   useEffect(() => {
@@ -749,6 +759,7 @@ export function SlideStage({
       tools: DRAW_TOOLS,
       tool: drawTool,
       hasDrawing: live?.ink.hasInk ?? false,
+      canUndo: live?.ink.canUndo ?? false,
       canSend: false,
     },
     canExport: isShaping || isDrawing,

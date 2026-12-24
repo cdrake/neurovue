@@ -183,7 +183,7 @@ import {
   planDrop,
   savePastedFile,
 } from './domain/droppedFiles'
-import { fileKey } from './domain/keptWork'
+import { fileKey, type KeptWork } from './domain/keptWork'
 import { type ResolvedWindow, thresholdMax } from './domain/layerWindow'
 import {
   currentLayoutTier,
@@ -216,6 +216,7 @@ import { readMaskFile } from './domain/saveFile'
 import { DEFAULT_RENDER_SHADING, type RenderShading } from './domain/shading'
 import { packInk, unpackInk } from './domain/slideFiles'
 import { openSlideUrl, type SlideFrame, slideName } from './domain/slides'
+import { COARSE_POINTER } from './domain/stageControls'
 import { pushCut, stackLevels } from './domain/subvolumeStack'
 import {
   loadRememberedUiMode,
@@ -424,6 +425,12 @@ export function App(): JSX.Element {
   const slideCaptureRef = useRef<SlideCapture | null>(null)
   // What's drawn on each slide this session, by URL, so closing one keeps it.
   const slideWorkRef = useRef(new Map<string, SlideWork>())
+  const keptWorkRef = useRef<KeptWork>({
+    annotations: new Map(),
+    drawings: new Map(),
+    changed: new Set(),
+    view: null,
+  })
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -1461,14 +1468,57 @@ export function App(): JSX.Element {
 
   // The deck, or else what's on screen, handed to the host for an export.
   // `wholeDataset` carries every volume, not only the ones the views show.
+  // Work the deck doesn't hold goes too, after its steps.
   async function stageExport(base: DesktopItem, wholeDataset = false) {
+    const { annotations, drawings, changed } = keptWorkRef.current
+    const onScreen = [base.id, ...paneBases()]
+    const isShown = (item: DesktopItem) => onScreen.includes(item.id)
     const live =
-      deckSteps.length > 0 ? null : withPanes(await captureStep(base))
+      deckSteps.length === 0 ||
+      items.some((item) => isShown(item) && changed.has(fileKey(item)))
+        ? withPanes(await captureStep(base))
+        : null
+    const elsewhere: DeckStep[] = []
+    for (const item of items) {
+      const key = fileKey(item)
+      if (isShown(item) || (deckSteps.length > 0 && !changed.has(key))) continue
+      const drawing = await drawings.get(key)
+      const shapes: unknown[] = JSON.parse(annotations.get(key) ?? '[]')
+      if (!drawing && shapes.length === 0) continue
+      elsewhere.push({
+        key,
+        title: item.label,
+        notes: '',
+        view: buildBundlePane({
+          document: null,
+          baseId: item.id,
+          overlayIds: [],
+          atlasId: null,
+          layerSettings: {},
+          viewMode,
+          clipPlanes: [],
+          crosshairMm: null,
+          annotations: { [item.id]: shapes },
+        }),
+        thumbnail: null,
+        drawing: async () => drawing ?? null,
+        meshes: async () => [],
+      })
+    }
     try {
-      const staged = await stageDeck(live ? [live] : deckSteps)
+      const staged = await stageDeck([
+        ...deckSteps,
+        ...(live ? [live] : []),
+        ...(wholeDataset ? elsewhere : []),
+      ])
       const loaded = items.map((item) => item.id)
+      const left = wholeDataset ? 0 : elsewhere.length
       return {
         ...staged,
+        // Adding their scans unasked could share more than was meant.
+        note: left
+          ? ` Drawings and shapes on ${left} other scan${left === 1 ? '' : 's'} aren't included: add ${left === 1 ? 'it' : 'each'} to the deck to include ${left === 1 ? 'it' : 'them'}.`
+          : '',
         volumeIds: wholeDataset
           ? loaded
           : staged.volumeIds.filter((id) => loaded.includes(id)),
@@ -1478,8 +1528,19 @@ export function App(): JSX.Element {
     }
   }
 
+  /** The scans under the viewers beside the stage. */
+  function paneBases(): string[] {
+    return Object.values(paneLayout?.others ?? {}).flatMap(
+      (other) => other.view.app.layers.base ?? [],
+    )
+  }
+
   async function addDeckStep(): Promise<void> {
     if (!selected) return
+    const held = [selected.id, ...paneBases()]
+    for (const item of items)
+      if (held.includes(item.id))
+        keptWorkRef.current.changed.delete(fileKey(item))
     const step = withPanes(await captureStep(selected))
     const at = Math.min(deckStep + 1, deckSteps.length)
     setDeck({
@@ -1497,7 +1558,7 @@ export function App(): JSX.Element {
     const steps = deckSteps.filter((candidate) => candidate !== step)
     setDeck((current) => ({ ...current, steps }))
     setDeckStep((index) => Math.min(index, steps.length - 1))
-    if (steps.length === 0) setPresenting(false)
+    if (steps.length === 0) void leavePresent()
   }
 
   // Present fills the screen with the controls collapsed (still expandable);
@@ -1514,6 +1575,101 @@ export function App(): JSX.Element {
       .catch(() => {})
   }
 
+  // What was on screen and kept when Present began, for leaving to put back.
+  const beforePresentRef = useRef<{
+    root: string | null
+    step: DeckStep
+    work: KeptWork
+  } | null>(null)
+
+  async function present(): Promise<void> {
+    if (!selected || isPresenting) return
+    const kept = keptWorkRef.current
+    if (kept.changed.size > 0) {
+      const step = withPanes(await capturePane(selected))
+      const key = fileKey(selected)
+      const drawing = await step.drawing()
+      const shapes = stageSnapshotRef.current?.()?.annotations[key] ?? []
+      beforePresentRef.current = {
+        root: datasetRoot ?? null,
+        step,
+        work: {
+          ...kept,
+          annotations: new Map(kept.annotations).set(
+            key,
+            JSON.stringify(shapes),
+          ),
+          drawings: new Map(kept.drawings).set(
+            key,
+            drawing && Promise.resolve(new File([drawing], 'drawing.nii.gz')),
+          ),
+          changed: new Set(kept.changed),
+        },
+      }
+      kept.changed.clear()
+    }
+    setPresenting(true)
+    await showDeckStep(Math.max(deckStep, 0))
+  }
+
+  async function leavePresent(): Promise<void> {
+    const before = beforePresentRef.current
+    if (
+      before &&
+      keptWorkRef.current.changed.size > 0 &&
+      !(await ask(
+        'Stop presenting? Drawings and shapes made while presenting are discarded.',
+        { title: 'Stop presenting', kind: 'warning', okLabel: 'Stop' },
+      ))
+    )
+      return
+    beforePresentRef.current = null
+    setPresenting(false)
+    if (!before) return
+    await showStep(before.step, items, before.root ?? undefined, before.work)
+    keptWorkRef.current.changed = before.work.changed
+  }
+
+  // Another dataset opened, or this one closed, while presenting.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new dataset ends it.
+  useEffect(() => {
+    const before = beforePresentRef.current
+    if (before?.root === (datasetRoot ?? null)) return
+    setPresenting(false)
+    if (!before) return
+    beforePresentRef.current = null
+    const kept = keptWorkRef.current
+    for (const [key, shapes] of before.work.annotations)
+      kept.annotations.set(key, shapes)
+    for (const [key, drawing] of before.work.drawings)
+      kept.drawings.set(key, drawing)
+    for (const key of before.work.changed) kept.changed.add(key)
+  }, [datasetRoot])
+
+  // Asks before `step` replaces work no step holds: on its own scan, or in a
+  // viewer it closes whose scan another viewer also shows.
+  async function mayReplaceWork(
+    step: DeckStep,
+    loaded: readonly DesktopItem[],
+  ): Promise<boolean> {
+    const bases = [selected?.id ?? null, ...paneBases()]
+    const replaced = [
+      step.view.app.layers.base,
+      ...bases.filter((id, index) => bases.indexOf(id) !== index),
+    ]
+    return (
+      !loaded.some(
+        (item) =>
+          replaced.includes(item.id) &&
+          keptWorkRef.current.changed.has(fileKey(item)),
+      ) ||
+      ask(
+        "Show this step? Drawings and shapes on its scan that aren't in the deck are replaced.",
+        { title: 'Show step', kind: 'warning', okLabel: 'Show step' },
+      )
+    )
+  }
+
   function moveDeckStep(index: number, by: -1 | 1): void {
     const steps = [...deckSteps]
     const [step] = steps.splice(index, 1)
@@ -1523,10 +1679,9 @@ export function App(): JSX.Element {
     else if (deckStep === index + by) setDeckStep(index)
   }
 
-  // Shows a step; unsaved changes on screen are replaced, like opening a bundle.
   async function showDeckStep(index: number): Promise<void> {
     const step = deckSteps[index]
-    if (!step) return
+    if (!step || !(await mayReplaceWork(step, items))) return
     setDeckStep(index)
     await showStep(step, items)
   }
@@ -1535,9 +1690,12 @@ export function App(): JSX.Element {
     step: DeckStep,
     loaded: readonly DesktopItem[],
     root = datasetRoot ?? null,
+    work?: StageViewTarget['work'],
   ): Promise<void> {
     setPanes({ root, layout: step.layout ?? null })
-    await applyPane(step, loaded)
+    await applyPane(step, loaded, false, work)
+    const base = loaded.find((item) => item.id === step.view.app.layers.base)
+    if (base) keptWorkRef.current.changed.delete(fileKey(base))
   }
 
   // Puts one pane's view on the stage.
@@ -1545,6 +1703,7 @@ export function App(): JSX.Element {
     step: DeckStep,
     loaded: readonly DesktopItem[],
     isHeld = false,
+    work?: StageViewTarget['work'],
   ): Promise<void> {
     const { app, controls } = step.view
     const keys = new Map(loaded.map((item) => [item.id, fileKey(item)]))
@@ -1588,6 +1747,7 @@ export function App(): JSX.Element {
       // Panes on one scan can differ; a pane coming back to another scan takes
       // whatever was last drawn there.
       own: isHeld && applied.baseId !== selected?.id ? null : (baseKey ?? null),
+      work,
       camera: applied.camera,
       hiddenLabels: applied.hiddenLabels,
       controls: controls?.values ?? null,
@@ -1606,7 +1766,7 @@ export function App(): JSX.Element {
     setIsExportingBundle(true)
     setStatus('Preparing bundle…')
     try {
-      const { volumeIds, parts, views } = await stageExport(selected)
+      const { volumeIds, parts, views, note } = await stageExport(selected)
       setStatus(
         `Exporting bundle (${volumeIds.length} volume${volumeIds.length === 1 ? '' : 's'})…`,
       )
@@ -1622,7 +1782,7 @@ export function App(): JSX.Element {
       }
       setStatus(
         `Exported ${result.volumeCount} volume${result.volumeCount === 1 ? '' : 's'} ` +
-          `(${formatBundleBytes(result.totalBytes)}) to ${result.bundlePath}.`,
+          `(${formatBundleBytes(result.totalBytes)}) to ${result.bundlePath}.${note}`,
         'success',
       )
     } catch (error) {
@@ -1736,7 +1896,7 @@ export function App(): JSX.Element {
       `Preparing ${wholeDataset ? 'dataset' : selected.label} for ${target.name}…`,
     )
     try {
-      const { volumeIds, parts, views } = await stageExport(
+      const { volumeIds, parts, views, note } = await stageExport(
         selected,
         wholeDataset,
       )
@@ -1754,7 +1914,7 @@ export function App(): JSX.Element {
       })
       setStatus(
         `Sent ${result.volumeCount} volume${result.volumeCount === 1 ? '' : 's'} ` +
-          `(${formatBundleBytes(result.totalBytes)}) to ${target.name}.`,
+          `(${formatBundleBytes(result.totalBytes)}) to ${target.name}.${note}`,
         'success',
       )
       return result
@@ -2539,7 +2699,8 @@ export function App(): JSX.Element {
         },
       ]
     })
-    if (steps[0]) await showStep(steps[0], loaded, bundle.dataDir)
+    if (steps[0] && (await mayReplaceWork(steps[0], loaded)))
+      await showStep(steps[0], loaded, bundle.dataDir)
     // One view is just what's on screen; more are a deck.
     setDeck({ root: bundle.dataDir, steps: steps.length > 1 ? steps : [] })
     setDeckStep(steps.length > 1 ? 0 : -1)
@@ -2635,7 +2796,9 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (!isRenderMaximized) return
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') setIsRenderMaximized(false)
+      // A tool in hand takes the first press.
+      if (event.key === 'Escape' && !event.defaultPrevented)
+        setIsRenderMaximized(false)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -3089,10 +3252,10 @@ export function App(): JSX.Element {
             <span>{isExpress ? 'Dataset' : 'Express'}</span>
           </button>
           <button
-            aria-label="Mouse and keyboard controls"
+            aria-label="Controls"
             className="nv-icon-button"
             onClick={() => setIsControlsHelpOpen(true)}
-            title="Mouse & keyboard controls (?)"
+            title="Controls (?)"
             type="button"
           >
             <Keyboard size={16} />
@@ -3133,6 +3296,7 @@ export function App(): JSX.Element {
         </fieldset>
       </header>
       <ControlsHelp
+        isSlide={slideUrl !== null}
         open={isControlsHelpOpen}
         onClose={() => setIsControlsHelpOpen(false)}
       />
@@ -3468,7 +3632,7 @@ export function App(): JSX.Element {
                   <PresentBar
                     current={deckStep}
                     steps={deckSteps}
-                    onExit={() => setPresenting(false)}
+                    onExit={() => void leavePresent()}
                     onTogglePanel={() =>
                       setIsControlsCollapsed((collapsed) => !collapsed)
                     }
@@ -3500,6 +3664,7 @@ export function App(): JSX.Element {
                       crosshairTarget={crosshairTarget}
                       viewTarget={viewTarget}
                       snapshotRef={stageSnapshotRef}
+                      keptWorkRef={keptWorkRef}
                       isActive={mouseContext === 'niivue'}
                       isPresenting={isPresenting}
                       item={selected}
@@ -3671,10 +3836,7 @@ export function App(): JSX.Element {
                         }))
                       }
                       onMove={moveDeckStep}
-                      onPresent={() => {
-                        setPresenting(true)
-                        void showDeckStep(Math.max(deckStep, 0))
-                      }}
+                      onPresent={() => void present()}
                       onRemove={removeDeckStep}
                       onShow={(index) => void showDeckStep(index)}
                     />
@@ -3753,10 +3915,11 @@ export function App(): JSX.Element {
                     ) : (
                       <section className="nv-control-section">
                         <p className="nv-mode-note">
-                          In 2D modes, scroll to page through slices, click to
-                          move the crosshair, and pinch or hold ⌘/Ctrl and
-                          scroll to zoom. Clip planes apply to the 3D render:
-                          switch to <strong>3D</strong> for render controls.
+                          {COARSE_POINTER
+                            ? 'Tap to move the crosshair, pinch to zoom, and use the slider to change slices.'
+                            : 'In 2D modes, scroll to page through slices, click to move the crosshair, and pinch or hold ⌘/Ctrl and scroll to zoom.'}{' '}
+                          Clip planes apply to the 3D render: switch to{' '}
+                          <strong>3D</strong> for render controls.
                         </p>
                       </section>
                     )}
@@ -6061,14 +6224,17 @@ function useDismissableMenu(
       closeRef.current()
     }
     function handleKey(event: KeyboardEvent): void {
-      if (event.key === 'Escape') closeRef.current()
+      if (event.key !== 'Escape') return
+      // The menu closes before a tool is put away.
+      event.preventDefault()
+      closeRef.current()
     }
 
     window.addEventListener('mousedown', handleMouseDown)
-    window.addEventListener('keydown', handleKey)
+    window.addEventListener('keydown', handleKey, true)
     return () => {
       window.removeEventListener('mousedown', handleMouseDown)
-      window.removeEventListener('keydown', handleKey)
+      window.removeEventListener('keydown', handleKey, true)
     }
   }, [isOpen, ref])
 }

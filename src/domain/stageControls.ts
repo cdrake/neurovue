@@ -248,6 +248,8 @@ export interface StageControlsState {
     | (ToolGroup & {
         enabled: boolean
         hasDrawing: boolean
+        /** Defaults to hasDrawing; a cleared slide can still be undone. */
+        canUndo?: boolean
         canSend: boolean
       })
     | null
@@ -690,7 +692,7 @@ export class StageControls implements OverlayRenderer {
                 id: 'undo',
                 label: 'Undo',
                 icon: 'undo' as const,
-                enabled: drawing.hasDrawing,
+                enabled: drawing.canUndo ?? drawing.hasDrawing,
               },
               hide,
             ]
