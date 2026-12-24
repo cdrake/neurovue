@@ -124,7 +124,7 @@ const SLIDER_STYLE: Partial<SliderStyle> = {
   focusRing: AMBER,
 }
 
-const PALETTE_STYLE: Partial<ToolPaletteStyle> = {
+export const PALETTE_STYLE: Partial<ToolPaletteStyle> = {
   // Tighter than uikit's 6/10 so five draw tools stay on one row on a
   // landscape phone (~750 px less insets); hit boxes keep their size.
   gap: 4,

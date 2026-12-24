@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
+import { NVSlideAnnotations } from '@niivue/niivue'
 import { bundleSlide } from './bundle'
+import { parseSlideShapes, SlideShapeHistory } from './slideShapes'
 import { frameViewport, type SlideFrame, slideFrame, slideName } from './slides'
 
 test('a saved slide view shows the same region on a screen of another shape', () => {
@@ -23,10 +25,42 @@ test('a slide bundle with a broken frame opens fitted instead of failing', () =>
       },
     }) as unknown as Parameters<typeof bundleSlide>[0]
   const good: SlideFrame = { center: [10, 20], extent: [300, 200] }
-  expect(bundleSlide(bundle(good))).toEqual({ url, frame: good })
+  expect(bundleSlide(bundle(good))).toEqual({
+    url,
+    frame: good,
+    shapes: [],
+  })
   expect(bundleSlide(bundle({ center: [10, 20] }))?.frame).toBeNull()
   expect(
     bundleSlide(bundle({ center: [10, 20], extent: [300] }))?.frame,
   ).toBeNull()
   expect(slideName(url)).toBe('slide.ome.zarr')
+})
+
+test('undo steps back through drawn, reshaped and cleared slide shapes', () => {
+  const p = (x: number, y: number) => ({ x, y })
+  const saved = parseSlideShapes([
+    { tool: 'arrow', points: [p(0, 0), p(5, 5)], label: 'saved' },
+    // Another device's file: these must not reach the slide.
+    { tool: 'laser', points: [p(0, 0)] },
+    { tool: 'ellipse', points: [p(0, 0), { x: 'a', y: 1 }] },
+    null,
+  ])
+  expect(saved).toHaveLength(1)
+
+  const slide = new NVSlideAnnotations(() => undefined)
+  const history = new SlideShapeHistory(slide, saved, () => {})
+  expect(history.canUndo).toBe(false)
+
+  const box = slide.add('rectangle', [p(0, 0), p(10, 10)])
+  slide.setPoints(box?.id ?? '', [p(0, 0), p(20, 20)])
+  history.clear()
+  expect(slide.list()).toHaveLength(0)
+  history.undo()
+  expect(slide.list()[1]?.points[1]).toEqual(p(20, 20))
+  history.undo()
+  expect(slide.list()[1]?.points[1]).toEqual(p(10, 10))
+  history.undo()
+  expect(history.shapes).toEqual(saved)
+  expect(history.canUndo).toBe(false)
 })

@@ -6,6 +6,7 @@ import type { BlockSettings } from './blocks'
 import { type ClipPlane, resolveRuntimeCapabilities } from './desktop'
 import { keepPickedFile } from './openedFiles'
 import type { RenderShading } from './shading'
+import { parseSlideShapes, type SlideShape } from './slideShapes'
 import type { SlideFrame } from './slides'
 
 // A NeuroVue bundle (`.nvb`) is a self-describing, transport-agnostic
@@ -113,7 +114,13 @@ export interface BundlePart {
 /** A microscopy slide's view. Exported with the slide's `url`; read back with
  *  `resource`, the id of its linked (by URL, not carried) slide resource. */
 export interface SlidePane {
-  app: { slide: SlideFrame & { url?: string; resource?: string } }
+  app: {
+    slide: SlideFrame & {
+      url?: string
+      resource?: string
+      shapes?: SlideShape[]
+    }
+  }
 }
 
 export interface BundleExportView<Pane = BundlePane> {
@@ -735,11 +742,12 @@ export function bundleViewsReadable(
   )
 }
 
-/** The slide a slide bundle's view shows: its URL, and the saved frame (null,
- *  opening fitted, when it can't make a scale). Undefined for other bundles. */
+/** The slide a slide bundle's view shows: its URL, the saved frame (null,
+ *  opening fitted, when it can't make a scale) and the shapes drawn on it.
+ *  Undefined for other bundles. */
 export function bundleSlide(
   bundle: Pick<BundleReadResult, 'manifest' | 'view'>,
-): { url: string; frame: SlideFrame | null } | undefined {
+): { url: string; frame: SlideFrame | null; shapes: SlideShape[] } | undefined {
   // A slide pane stands in a view's panes in place of a BundlePane.
   const slide = (focusedPane(bundle.view)?.app as Partial<SlidePane['app']>)
     ?.slide
@@ -752,7 +760,11 @@ export function bundleSlide(
     Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)
   const usable =
     pair(center) && pair(extent) && extent.every((side) => side > 0)
-  return { url, frame: usable ? { center, extent } : null }
+  return {
+    url,
+    frame: usable ? { center, extent } : null,
+    shapes: parseSlideShapes(slide.shapes),
+  }
 }
 
 /** Count the files in a verification list that failed the integrity check. */
