@@ -51,6 +51,7 @@ import type {
   VolumeMetadata,
 } from '../domain/desktop'
 import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
+import { fileKey, mergeKept } from '../domain/keptWork'
 import { type ResolvedWindow, showAllWindow } from '../domain/layerWindow'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import { traceMaskSlice } from '../domain/maskTrace'
@@ -102,17 +103,20 @@ import { StageControlsMirror } from './StageControlsMirror'
 
 /** A saved view's scene state, restored once its volumes have loaded. */
 export interface StageViewTarget {
-  /** getAnnotationsJSON per base volume id. */
+  /** getAnnotationsJSON per base volume's fileKey. */
   annotations: Record<string, string>
+  /** The drawing on the view's base, by its fileKey; null for none. */
+  drawings: Record<string, File | null>
+  /** The fileKey whose kept work this view replaces; see mergeKept. */
+  own: string | null
   camera: BundleCamera | null
   hiddenLabels: Record<string, number[]>
   controls: Record<string, ControlValue> | null
-  /** The live drawing over the primary base; null closes the current one. */
-  drawing: File | null
 }
 
 /** The scene state a saved view keeps that React doesn't hold. */
 export interface StageSnapshot {
+  /** By base volume's fileKey, for every dataset opened this session. */
   annotations: Record<string, unknown[]>
   /** The viewer as a NiiVue document, linked by layer and mesh id. */
   document: BundleDocument | null
@@ -172,7 +176,6 @@ function applyViewTarget(
     state: StageControlsState
     actions: StageControlsActions
   } | null,
-  onHasDrawing: (hasDrawing: boolean) => void,
 ): void {
   const { camera } = target
   if (camera) {
@@ -188,14 +191,6 @@ function applyViewTarget(
     }
   }
   if (target.controls) replayStageControls(controls, target.controls)
-  if (target.drawing) {
-    void nv.loadDrawing?.(target.drawing).then((loaded) => {
-      if (loaded) onHasDrawing(true)
-    })
-  } else if (nv.drawingVolume) {
-    nv.closeDrawing?.()
-    onHasDrawing(false)
-  }
   nv.drawScene()
 }
 
@@ -619,7 +614,7 @@ const DRAW_COLORS = [
 ] as const
 
 // The same palette as a label map, for a drawing sent back to this Mac.
-const DRAW_LABEL_COLORMAP: ColorMap = {
+export const DRAW_LABEL_COLORMAP: ColorMap = {
   R: [0, 255, 0, 0, 255, 0, 255, 255],
   G: [0, 0, 255, 0, 255, 255, 0, 255],
   B: [0, 0, 0, 255, 0, 255, 255, 255],
@@ -919,19 +914,23 @@ export function NiivueStage({
   // needed to seed a stat overlay's default threshold from its data.
   const [loadedVersion, setLoadedVersion] = useState(0)
   // Each base volume's annotations (getAnnotationsJSON), kept across the
-  // instance a reload replaces; seeded by an opened bundle.
+  // instance a reload replaces, by fileKey; seeded by an opened bundle.
   const annotationsByBaseRef = useRef(new Map<string, string>())
   // Each base volume's drawing, kept the same way but gzipped (a mask is one
-  // byte per voxel) and by drawingKey; null when it couldn't be saved.
-  const drawingsByBaseRef = useRef(new Map<string, Promise<File | null>>())
+  // byte per voxel): null when there is none, or a promise of null when it
+  // couldn't be saved.
+  const drawingsByBaseRef = useRef(
+    new Map<string, Promise<File | null> | null>(),
+  )
   // A go-to that arrives while a viewer is loading waits for its volumes:
   // setCrosshairPos before then is lost (a bundle's slice, and so its shapes).
   const pendingCrosshairRef = useRef<{ mm: [number, number, number] } | null>(
     null,
   )
   const isAttachingRef = useRef(false)
-  // A saved view that arrived while its volumes were loading.
+  // A saved view that isn't fully on screen yet: its volumes or drawing are loading.
   const pendingViewRef = useRef<StageViewTarget | null>(null)
+  const restoringRef = useRef<Promise<void> | null>(null)
   // Current crosshair location (mirrored from NiiVue) — drives the touch slice
   // slider so it stays in sync with clicks/paging from any source.
   const [location, setLocation] = useState<NiiVueLocation | null>(null)
@@ -963,6 +962,8 @@ export function NiivueStage({
   const [brushSize, setBrushSize] = useState<number>(DRAW_SIZES[1].size)
   // Whether the current viewer holds a drawing, for Undo/Clear/Send.
   const [hasDrawing, setHasDrawing] = useState(false)
+  // Bumped when a saved view's drawing is in place, to re-run the Draw effect.
+  const [restoredVersion, setRestoredVersion] = useState(0)
   // Which slices hold the live drawing; bumps drawingRevision on each edit.
   const drawingSlicesRef = useRef<UIKitDrawingSlices | null>(null)
   const [drawingRevision, bumpDrawingRevision] = useReducer(
@@ -1231,37 +1232,25 @@ export function NiivueStage({
           if (nv.setVolume) unannouncedViewerRef.current = nv
           else onViewer?.(nv)
         }
-        // A new instance starts without annotations.
-        const annotations =
-          primaryItem && annotationsByBaseRef.current.get(primaryItem.id)
-        if (annotations) nv.loadAnnotationsJSON?.(annotations)
-        const keptDrawing =
-          primaryItem && drawingsByBaseRef.current.get(drawingKey(primaryItem))
-        if (keptDrawing) {
-          const drawing = await keptDrawing
-          const isRestored = drawing && (await nv.loadDrawing?.(drawing))
+        // Another view may arrive while this one's drawing loads.
+        let view: StageViewTarget | null
+        do {
+          view = pendingViewRef.current
+          if (primaryItem) await restoreKept(nv, primaryItem, () => cancelled)
           if (cancelled) return
-          if (!isRestored)
-            showMaskError(
-              new Error(
-                `Couldn't restore the drawing on ${primaryItem.label}.`,
-              ),
-            )
-        }
+        } while (pendingViewRef.current !== view)
+        pendingViewRef.current = null
         isLoaded = true
         isAttachingRef.current = false
         const crosshair = pendingCrosshairRef.current
         pendingCrosshairRef.current = null
         if (crosshair) nv.setCrosshairPos?.(crosshair.mm)
-        const view = pendingViewRef.current
-        pendingViewRef.current = null
         if (view) {
           applyViewTarget(
             nv,
             view,
             loadedLayerIdsRef.current,
             () => stageControlsInputRef.current,
-            setHasDrawing,
           )
         }
         // Volumes (and their robust-range stats) are now loaded; re-run the
@@ -1295,18 +1284,19 @@ export function NiivueStage({
       if (stageControlsRef.current === stageControls) {
         stageControlsRef.current = null
       }
-      // A half-loaded instance has none of the base's annotations yet.
-      if (localNv && isLoaded && primaryItem) {
+      // A half-loaded instance or view has none of the base's work yet.
+      if (localNv && isLoaded && !pendingViewRef.current && primaryItem) {
+        const key = fileKey(primaryItem)
         annotationsByBaseRef.current.set(
-          primaryItem.id,
+          key,
           localNv.getAnnotationsJSON?.() ?? '[]',
         )
         const img = localNv.drawingVolume?.img
         if (img) {
-          const key = drawingKey(primaryItem)
-          if (img.some(Boolean))
-            drawingsByBaseRef.current.set(key, keepDrawing(localNv))
-          else drawingsByBaseRef.current.delete(key)
+          drawingsByBaseRef.current.set(
+            key,
+            img.some(Boolean) ? keepDrawing(localNv) : null,
+          )
         }
       }
       // Always free this instance, even if a failed load already nulled nvRef.
@@ -1656,26 +1646,24 @@ export function NiivueStage({
   useEffect(() => {
     const nv = nvRef.current
     if (!nv) return
-    // Overlapping shapes stay separate, as drawn.
-    nv.annotationMergedGroups = []
-    // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
-    nv.rulerTickWidth = 1
-    nv.rulerTickLength = 6 * dpr
-    nv.rulerTickGap = 0
-    nv.rulerLabelStyle = 'along'
-    nv.rulerFontSize = 22
+    styleAnnotations(nv, dpr)
     nv.drawScene()
   }, [loadedVersion, dpr])
 
   // Draw mode, once the volumes have loaded: refinement swaps in a finer
   // volume, and a drawing must match the volume it was started on.
   const isDrawActive = toolMode === 'draw' && !isRenderMode && loadedVersion > 0
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-applies on a fresh instance.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion and restoredVersion re-apply on a fresh instance or view.
   useEffect(() => {
     const nv = nvRef.current
     if (!nv || nv.drawIsEnabled === undefined) return
     // While attaching, an empty drawing would cancel the kept one's load.
-    if (isDrawActive && !nv.drawingVolume && !isAttachingRef.current)
+    if (
+      isDrawActive &&
+      !nv.drawingVolume &&
+      !isAttachingRef.current &&
+      !pendingViewRef.current
+    )
       nv.createEmptyDrawing?.()
     nv.drawIsEnabled = isDrawActive
     nv.drawTool =
@@ -1700,6 +1688,7 @@ export function NiivueStage({
     wandTolerance,
     wandVolume,
     loadedVersion,
+    restoredVersion,
   ])
 
   // Apple Pencil: pressure and tilt set the brush for each point of a stroke
@@ -2069,32 +2058,68 @@ export function NiivueStage({
     nv.drawScene()
   }, [crosshairTarget])
 
-  // An opened bundle's annotations replace what this session drew. Runs after
+  /** Puts the shapes and drawing kept for `item` on the viewer. */
+  async function restoreKept(
+    nv: NiiVueLike,
+    item: DesktopItem,
+    isStale: () => boolean,
+  ): Promise<void> {
+    const key = fileKey(item)
+    nv.loadAnnotationsJSON?.(annotationsByBaseRef.current.get(key) ?? '[]')
+    const kept = drawingsByBaseRef.current.get(key)
+    const drawing = await kept
+    if (isStale()) return
+    const isRestored = drawing ? await nv.loadDrawing?.(drawing) : !kept
+    if (isStale()) return
+    // Whatever is showing belongs to the view before.
+    if ((!drawing || !isRestored) && nv.drawingVolume) nv.closeDrawing?.()
+    if (!isRestored)
+      showMaskError(new Error(`Couldn't restore the drawing on ${item.label}.`))
+  }
+
+  // A saved view's drawing and shapes join what this session keeps. Runs after
   // the attach effect, so a reload it causes loads these and applies the rest
   // of the view once loaded. A bundle opened over volumes already shown
   // reloads nothing, so apply it here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new target applies; a load applies it in attach.
   useEffect(() => {
     if (!viewTarget) return
-    annotationsByBaseRef.current = new Map(
-      Object.entries(viewTarget.annotations),
+    const { annotations, drawings, own } = viewTarget
+    mergeKept(
+      annotationsByBaseRef.current,
+      annotations,
+      own,
+      (shapes) => shapes === '[]',
     )
-    drawingsByBaseRef.current.clear()
+    mergeKept(
+      drawingsByBaseRef.current,
+      Object.fromEntries(
+        Object.entries(drawings).map(([key, drawing]) => [
+          key,
+          drawing && Promise.resolve(drawing),
+        ]),
+      ),
+      own,
+      (drawing) => drawing === null,
+    )
+    pendingViewRef.current = viewTarget
     const nv = nvRef.current
-    if (!nv?.volumes?.length || isAttachingRef.current) {
-      pendingViewRef.current = viewTarget
-      return
-    }
-    if (primaryItem) {
-      nv.loadAnnotationsJSON?.(viewTarget.annotations[primaryItem.id] ?? '[]')
-    }
-    applyViewTarget(
-      nv,
-      viewTarget,
-      loadedLayerIdsRef.current,
-      () => stageControlsInputRef.current,
-      setHasDrawing,
-    )
+    if (!nv?.volumes?.length || isAttachingRef.current || !primaryItem) return
+    const isStale = () =>
+      pendingViewRef.current !== viewTarget || nvRef.current !== nv
+    restoringRef.current = restoreKept(nv, primaryItem, isStale)
+      .catch(showMaskError)
+      .then(() => {
+        if (isStale()) return
+        pendingViewRef.current = null
+        setRestoredVersion((version) => version + 1)
+        applyViewTarget(
+          nv,
+          viewTarget,
+          loadedLayerIdsRef.current,
+          () => stageControlsInputRef.current,
+        )
+      })
   }, [viewTarget])
 
   // Block tiling: (re)build or clear each loaded volume's chunk plan. Keyed on
@@ -2856,7 +2881,7 @@ export function NiivueStage({
       const nv = nvRef.current
       const annotations = new Map(annotationsByBaseRef.current)
       if (nv?.volumes?.length && primaryItem && !isAttachingRef.current) {
-        annotations.set(primaryItem.id, nv.getAnnotationsJSON?.() ?? '[]')
+        annotations.set(fileKey(primaryItem), nv.getAnnotationsJSON?.() ?? '[]')
       }
       return {
         annotations: Object.fromEntries(
@@ -2871,9 +2896,12 @@ export function NiivueStage({
               )
             : null,
         controls: stageControlHint(stageControlsState),
+        // A view still restoring has the last view's drawing on screen.
         drawing:
-          nv && hasDrawing
+          nv && (hasDrawing || pendingViewRef.current)
             ? async () => {
+                await restoringRef.current
+                if (!nv.drawingVolume) return null
                 const bytes = await nv.saveDrawing?.('')
                 return bytes instanceof Uint8Array ? bytes : null
               }
@@ -3376,7 +3404,9 @@ async function loadRenderVolumeLods({
 
     const volumes = await Promise.all(
       stackLevels.map(async ({ layer, levels: layerLevels }, layerIndex) => {
-        const layerLevel = layerLevels[Math.min(index, layerLevels.length - 1)]
+        // Counted from the finest, so every layer ends at full resolution.
+        const layerLevel =
+          layerLevels[Math.max(0, layerLevels.length - levels.length + index)]
         let source: string | File = layerLevel.url
         if (layerIndex === 0 && prefetch && prefetch.url === layerLevel.url) {
           try {
@@ -3601,9 +3631,15 @@ function layerLoadSignature(layer: NiivueRenderLayer): string {
   return `${layer.kind}:${layer.isAtlas ? 'atlas' : 'volume'}:${layer.item.id}:${layer.item.metadata}:${levels}`
 }
 
-/** Item ids repeat across datasets; this URL names one exact file. */
-function drawingKey(item: DesktopItem): string {
-  return item.brickTemplate ?? item.id
+export function styleAnnotations(nv: NiiVueLike, dpr: number): void {
+  // Overlapping shapes stay separate, as drawn.
+  nv.annotationMergedGroups = []
+  // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
+  nv.rulerTickWidth = 1
+  nv.rulerTickLength = 6 * dpr
+  nv.rulerTickGap = 0
+  nv.rulerLabelStyle = 'along'
+  nv.rulerFontSize = 22
 }
 
 /** NiiVue copies the voxels before saveDrawing yields, so the viewer can be

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BundleCamera } from '../domain/bundle'
 import type { Backend } from '../domain/desktop'
+import { fillMaskBlocks } from '../domain/maskBlocks'
 import {
+  DRAW_LABEL_COLORMAP,
   loadNiiVue,
   type NiiVueLike,
   type NiivueRenderLayer,
   renderVolumeLevels,
+  styleAnnotations,
   VIEW_MODES,
   type ViewModeId,
   windowOptionForLayer,
@@ -13,7 +16,7 @@ import {
 
 /** A viewer beside the stage: the view it held when focus left it, kept in sync
  *  with the stage's crosshair and camera. Tapping it brings it to the stage.
- *  shortcut: no drawing, annotations, meshes, atlas labels or clip planes here;
+ *  shortcut: no meshes, atlas labels or clip planes here;
  *  they return when the pane takes focus. Draw them here if side-by-side review needs them. */
 export function PaneViewer({
   backend,
@@ -21,6 +24,8 @@ export function PaneViewer({
   viewMode,
   camera,
   crosshairMm,
+  drawing,
+  shapes,
   label,
   coarse,
   onViewer,
@@ -31,6 +36,8 @@ export function PaneViewer({
   viewMode: string
   camera: BundleCamera | null
   crosshairMm: [number, number, number] | null
+  drawing: () => Promise<Blob | null>
+  shapes: unknown[]
   label: string
   /** Load one level below the finest, an eighth of the memory (phones and tablets). */
   coarse: boolean
@@ -47,7 +54,16 @@ export function PaneViewer({
     if (!canvas) return
     return startPane(
       canvas,
-      { backend, layers, viewMode, camera, crosshairMm, coarse },
+      {
+        backend,
+        layers,
+        viewMode,
+        camera,
+        crosshairMm,
+        drawing,
+        shapes,
+        coarse,
+      },
       onViewer,
       setError,
     )
@@ -62,6 +78,8 @@ export function PaneViewer({
       }
       className="nv-pane-viewer"
       onClick={onFocus}
+      // A finger or Pencil that moves makes no click.
+      onPointerUp={onFocus}
       type="button"
     >
       <canvas ref={canvasRef} />
@@ -78,13 +96,24 @@ type PaneView = {
   viewMode: string
   camera: BundleCamera | null
   crosshairMm: [number, number, number] | null
+  drawing: () => Promise<Blob | null>
+  shapes: unknown[]
   coarse: boolean
 }
 
 /** Loads the pane's view into `canvas`; returns its teardown. */
 export function startPane(
   canvas: HTMLCanvasElement,
-  { backend, layers, viewMode, camera, crosshairMm, coarse }: PaneView,
+  {
+    backend,
+    layers,
+    viewMode,
+    camera,
+    crosshairMm,
+    drawing,
+    shapes,
+    coarse,
+  }: PaneView,
   onViewer: (nv: NiiVueLike | null) => void,
   onError: (message: string) => void,
   load = loadNiiVue,
@@ -93,7 +122,15 @@ export function startPane(
   let cancelled = false
   let loaded = false
   void (async () => {
-    const { NiiVue } = await load(backend)
+    const [{ NiiVue }, mask] = await Promise.all([
+      load(backend),
+      drawing().then((ink) => {
+        if (!ink) return null
+        const [base] = layers
+        const shape = paneLevel(base, coarse).shape ?? base.item.shape
+        return fillMaskBlocks(ink, shape[0])
+      }),
+    ])
     if (cancelled) return
     nv = new NiiVue({
       backend,
@@ -113,9 +150,9 @@ export function startPane(
     await nv.attachToCanvas(canvas)
     if (cancelled) return
     // One level: a pane does not refine in steps like the stage.
-    await nv.loadVolumes(
-      layers.map((layer, index) => ({
-        url: levelUrl(layer, coarse),
+    await nv.loadVolumes([
+      ...layers.map((layer, index) => ({
+        url: paneLevel(layer, coarse).url,
         name: layer.item.label,
         colormap: layer.colormap,
         colormapNegative: layer.colormapNegative ?? '',
@@ -124,7 +161,23 @@ export function startPane(
         ...(layer.calMin !== undefined ? { calMin: layer.calMin } : {}),
         ...(layer.calMax !== undefined ? { calMax: layer.calMax } : {}),
       })),
-    )
+      // A layer, since loadDrawing refuses a mask finer than the pane's level.
+      ...(mask
+        ? [
+            {
+              url: new File([mask], 'drawing.nii'),
+              name: 'Drawing',
+              colormap: nv.addColormap?.(
+                'NeuroVue drawing',
+                DRAW_LABEL_COLORMAP,
+              ),
+              opacity: 0.8,
+              isColorbarVisible: false,
+              isLegendVisible: false,
+            },
+          ]
+        : []),
+    ])
     if (cancelled) return
     // The stage's window (robust range, overlay half-max), so panes match it.
     await Promise.all(
@@ -136,6 +189,10 @@ export function startPane(
       ),
     )
     if (cancelled) return
+    if (shapes.length) {
+      styleAnnotations(nv, window.devicePixelRatio)
+      nv.loadAnnotationsJSON?.(JSON.stringify(shapes))
+    }
     if (camera) {
       nv.azimuth = camera.azimuth
       nv.elevation = camera.elevation
@@ -163,7 +220,7 @@ export function startPane(
   }
 }
 
-function levelUrl(layer: NiivueRenderLayer, coarse: boolean): string {
+function paneLevel(layer: NiivueRenderLayer, coarse: boolean) {
   const levels = renderVolumeLevels(layer.item)
-  return levels[Math.max(0, levels.length - (coarse ? 2 : 1))].url
+  return levels[Math.max(0, levels.length - (coarse ? 2 : 1))]
 }

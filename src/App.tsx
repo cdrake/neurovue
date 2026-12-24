@@ -179,6 +179,7 @@ import {
   planDrop,
   savePastedFile,
 } from './domain/droppedFiles'
+import { fileKey } from './domain/keptWork'
 import { type ResolvedWindow, thresholdMax } from './domain/layerWindow'
 import {
   currentLayoutTier,
@@ -1233,7 +1234,12 @@ export function App(): JSX.Element {
           ? [crosshairMm[0], crosshairMm[1], crosshairMm[2]]
           : null,
       blocks,
-      annotations: snapshot?.annotations,
+      annotations: Object.fromEntries(
+        items.flatMap((item) => {
+          const shapes = snapshot?.annotations[fileKey(item)]
+          return shapes ? [[item.id, shapes]] : []
+        }),
+      ),
       controls: snapshot?.controls,
       shading,
       // The levels still loaded, and only while one of them is shown.
@@ -1293,8 +1299,7 @@ export function App(): JSX.Element {
   // Puts a held pane on the stage, and waits for the stage to load it when its
   // layers differ, so the next capture doesn't read a half-loaded viewer.
   async function showPane(id: string, step: DeckStep): Promise<void> {
-    const loaded = new Set(items.map((item) => item.id))
-    const apply = () => applyPane(step, loaded)
+    const apply = () => applyPane(step, items, true)
     const next = paneViews.find((pane) => pane.id === id)
     if (next && layersKey(next.layers) !== layersKey(renderLayers)) {
       await untilNextViewer(apply)
@@ -1362,9 +1367,15 @@ export function App(): JSX.Element {
     return changePanes(async () => {
       const layout = paneLayout
       if (!layout || !selected) return
+      const order = layout.order.filter((id) => id !== layout.focus)
+      const focus =
+        order[Math.min(layout.order.indexOf(layout.focus), order.length - 1)]
+      const { [focus]: target, ...others } = layout.others
       const drawing = await stageSnapshotRef.current?.()?.drawing?.()
+      // A pane on another scan leaves this one's drawing kept with it.
       if (
         drawing &&
+        target?.view.app.layers.base === selected.id &&
         !(await ask('Close this viewer? Its drawing is discarded.', {
           title: 'Close viewer',
           kind: 'warning',
@@ -1372,10 +1383,6 @@ export function App(): JSX.Element {
         }))
       )
         return
-      const order = layout.order.filter((id) => id !== layout.focus)
-      const focus =
-        order[Math.min(layout.order.indexOf(layout.focus), order.length - 1)]
-      const { [focus]: target, ...others } = layout.others
       setPanes({
         root: datasetRoot ?? null,
         layout: order.length > 1 ? { order, focus, others } : null,
@@ -1413,6 +1420,7 @@ export function App(): JSX.Element {
           layers,
           camera: applied.camera,
           crosshairMm: applied.crosshairPos,
+          shapes: applied.annotations[base.id] ?? [],
         },
       ]
     })
@@ -1513,28 +1521,30 @@ export function App(): JSX.Element {
     const step = deckSteps[index]
     if (!step) return
     setDeckStep(index)
-    const loaded = new Set(items.map((item) => item.id))
-    await showStep(step, loaded)
+    await showStep(step, items)
   }
 
   async function showStep(
     step: DeckStep,
-    loadedIds: ReadonlySet<string>,
+    loaded: readonly DesktopItem[],
     root = datasetRoot ?? null,
   ): Promise<void> {
     setPanes({ root, layout: step.layout ?? null })
-    await applyPane(step, loadedIds)
+    await applyPane(step, loaded)
   }
 
   // Puts one pane's view on the stage.
   async function applyPane(
     step: DeckStep,
-    loadedIds: ReadonlySet<string>,
+    loaded: readonly DesktopItem[],
+    isHeld = false,
   ): Promise<void> {
     const { app, controls } = step.view
+    const keys = new Map(loaded.map((item) => [item.id, fileKey(item)]))
     const applied = applyBundleView(step.view, (id) =>
-      loadedIds.has(id) ? id : undefined,
+      keys.has(id) ? id : undefined,
     )
+    const baseKey = keys.get(applied.baseId ?? '')
     const [drawing, stepMeshes] = await Promise.all([
       step.drawing(),
       step.meshes(),
@@ -1551,16 +1561,26 @@ export function App(): JSX.Element {
     applyClipPlanes(app.clipPlanes ?? [])
     if (applied.baseId) setSelectedId(applied.baseId)
     setViewTarget({
-      drawing:
-        drawing instanceof File || !drawing
-          ? drawing
-          : new File([drawing], 'drawing.nii.gz'),
-      annotations: Object.fromEntries(
-        Object.entries(applied.annotations).map(([id, shapes]) => [
-          id,
-          JSON.stringify(shapes),
-        ]),
-      ),
+      drawings: baseKey
+        ? {
+            [baseKey]:
+              drawing instanceof File || !drawing
+                ? drawing
+                : new File([drawing], 'drawing.nii.gz'),
+          }
+        : {},
+      annotations: {
+        ...(baseKey ? { [baseKey]: '[]' } : {}),
+        ...Object.fromEntries(
+          Object.entries(applied.annotations).map(([id, shapes]) => [
+            keys.get(id),
+            JSON.stringify(shapes),
+          ]),
+        ),
+      },
+      // Panes on one scan can differ; a pane coming back to another scan takes
+      // whatever was last drawn there.
+      own: isHeld && applied.baseId !== selected?.id ? null : (baseKey ?? null),
       camera: applied.camera,
       hiddenLabels: applied.hiddenLabels,
       controls: controls?.values ?? null,
@@ -2382,9 +2402,8 @@ export function App(): JSX.Element {
       return false
     }
     const nextManifest = await refreshDesktopManifestData()
-    const loadedIds = new Set(
-      (nextManifest?.items ?? []).map((item) => item.id),
-    )
+    const loaded = nextManifest?.items ?? []
+    const loadedIds = new Set(loaded.map((item) => item.id))
     if (loadedIds.size === 0) {
       // openRecentDataset already surfaced the failure via setStatus.
       return false
@@ -2493,7 +2512,7 @@ export function App(): JSX.Element {
         },
       ]
     })
-    if (steps[0]) await showStep(steps[0], loadedIds, bundle.dataDir)
+    if (steps[0]) await showStep(steps[0], loaded, bundle.dataDir)
     // One view is just what's on screen; more are a deck.
     setDeck({ root: bundle.dataDir, steps: steps.length > 1 ? steps : [] })
     setDeckStep(steps.length > 1 ? 0 : -1)
@@ -3498,6 +3517,8 @@ export function App(): JSX.Element {
                             camera={pane.camera}
                             coarse={isAppleMobile()}
                             crosshairMm={pane.crosshairMm}
+                            drawing={pane.step.drawing}
+                            shapes={pane.shapes}
                             label={`Viewer ${pane.order + 1}: ${pane.base.label}`}
                             layers={pane.layers}
                             onFocus={() => void focusPane(pane.id)}

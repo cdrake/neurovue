@@ -1854,6 +1854,7 @@ button {
   border: 0;
   background: none;
   cursor: pointer;
+  touch-action: none;
 }
 
 .nv-pane-viewer canvas {
