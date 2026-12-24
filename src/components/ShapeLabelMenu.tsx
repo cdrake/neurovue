@@ -16,12 +16,13 @@ interface ShapeLabelMenuProps {
   area: string | null
   // A text box opens straight to its text: it has nothing else to pick.
   isText: boolean
-  // A text box's pen colour (label value) and size, set from the editor.
-  colors: readonly { value: number; name: string; css: string }[]
+  // The pen colour (label value) and size the editor sets; leave out to hide.
+  colors?: readonly { value: number; name: string; css: string }[]
   label: number
-  textScale: number
+  textScale?: number
   onRestyle(patch: { label?: number; textScale?: number }): void
   onSave(text: string): void
+  onDelete?(): void
   onClose(): void
 }
 
@@ -37,6 +38,7 @@ export function ShapeLabelMenu({
   textScale,
   onRestyle,
   onSave,
+  onDelete,
   onClose,
 }: ShapeLabelMenuProps): JSX.Element {
   const [isEditing, setIsEditing] = useState(isText)
@@ -95,38 +97,38 @@ export function ShapeLabelMenu({
               onClose()
             }}
           />
-          {isText ? (
-            <>
-              <fieldset className="nv-shape-menu-row" aria-label="Colour">
-                {colors.map((color) => (
-                  <button
-                    key={color.value}
-                    type="button"
-                    aria-pressed={color.value === label}
-                    aria-label={color.name}
-                    title={color.name}
-                    className="nv-shape-menu-swatch"
-                    style={{ background: color.css }}
-                    onClick={() => onRestyle({ label: color.value })}
-                  />
-                ))}
-              </fieldset>
-              <fieldset className="nv-shape-menu-row" aria-label="Size">
-                {TEXT_SIZES.map((size) => (
-                  <button
-                    key={size.name}
-                    type="button"
-                    aria-pressed={size.scale === textScale}
-                    aria-label={size.name}
-                    title={size.name}
-                    className="nv-shape-menu-size"
-                    onClick={() => onRestyle({ textScale: size.scale })}
-                  >
-                    {size.short}
-                  </button>
-                ))}
-              </fieldset>
-            </>
+          {colors ? (
+            <fieldset className="nv-shape-menu-row" aria-label="Colour">
+              {colors.map((color) => (
+                <button
+                  key={color.value}
+                  type="button"
+                  aria-pressed={color.value === label}
+                  aria-label={color.name}
+                  title={color.name}
+                  className="nv-shape-menu-swatch"
+                  style={{ background: color.css }}
+                  onClick={() => onRestyle({ label: color.value })}
+                />
+              ))}
+            </fieldset>
+          ) : null}
+          {textScale !== undefined ? (
+            <fieldset className="nv-shape-menu-row" aria-label="Size">
+              {TEXT_SIZES.map((size) => (
+                <button
+                  key={size.name}
+                  type="button"
+                  aria-pressed={size.scale === textScale}
+                  aria-label={size.name}
+                  title={size.name}
+                  className="nv-shape-menu-size"
+                  onClick={() => onRestyle({ textScale: size.scale })}
+                >
+                  {size.short}
+                </button>
+              ))}
+            </fieldset>
           ) : null}
         </form>
       ) : (
@@ -143,6 +145,11 @@ export function ShapeLabelMenu({
           {area ? (
             <button type="button" role="menuitem" onClick={() => onSave(area)}>
               Show area
+            </button>
+          ) : null}
+          {onDelete ? (
+            <button type="button" role="menuitem" onClick={onDelete}>
+              Delete
             </button>
           ) : null}
         </>

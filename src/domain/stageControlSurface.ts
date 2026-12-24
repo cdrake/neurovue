@@ -61,15 +61,21 @@ function button(id: string, label: string, enabled: boolean): ControlState {
 
 /** The controls the stage shows now, as nv-mcp reports controls. */
 export function stageControlStates(state: StageControlsState): ControlState[] {
-  const controls: ControlState[] = [
-    segmented(
-      'view-mode',
-      'View',
-      state.viewModes,
-      state.viewMode,
-      state.hasVolume,
-    ),
-  ]
+  const { isSlide } = state
+  const controls: ControlState[] = isSlide
+    ? []
+    : [
+        segmented(
+          'view-mode',
+          'View',
+          state.viewModes,
+          state.viewMode,
+          state.hasVolume,
+        ),
+      ]
+  if (state.display != null) {
+    controls.push(toggle('display', 'Display', state.display, true))
+  }
   if (state.levels) {
     controls.push(
       segmented('levels', 'Sub-volume', state.levels.items, state.levels.value),
@@ -116,8 +122,8 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
     if (shapes.active) {
       controls.push(
         segmented('shape-tool', 'Shape', shapes.tools, shapes.tool),
-        button('shape-undo', 'Undo shape', true),
-        button('shape-redo', 'Redo shape', true),
+        button('shape-undo', 'Undo shape', shapes.canUndo ?? true),
+        button('shape-redo', 'Redo shape', shapes.canRedo ?? true),
         button('clear-shapes', 'Clear shapes', true),
       )
       if (state.canExport)
@@ -131,7 +137,9 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
         segmented('draw-tool', 'Draw tool', draw.tools, draw.tool),
         button('undo', 'Undo ink', draw.hasDrawing),
         button('clear-drawing', 'Clear ink', draw.hasDrawing),
-        button('interpolate', 'Interpolate', draw.hasDrawing),
+        ...(isSlide
+          ? []
+          : [button('interpolate', 'Interpolate', draw.hasDrawing)]),
         button('trace', 'Trace', draw.hasDrawing),
         button('save-mask', 'Save mask', draw.hasDrawing),
         button('load-mask', 'Load mask', true),
@@ -159,24 +167,25 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
   }
   const { wand } = state
   if (wand) {
-    controls.push(
-      {
-        id: 'wand-tolerance',
-        kind: 'slider',
-        label: 'Wand tolerance',
-        min: 0.01,
-        max: 0.5,
-        step: 0.01,
-        value: wand.tolerance,
-        enabled: true,
-      },
-      segmented(
-        'wand-scope',
-        'Wand reach',
-        WAND_SCOPES,
-        wand.volume ? 'volume' : 'slice',
-      ),
-    )
+    controls.push({
+      id: 'wand-tolerance',
+      kind: 'slider',
+      label: 'Wand tolerance',
+      min: 0.01,
+      max: 0.5,
+      step: 0.01,
+      value: wand.tolerance,
+      enabled: true,
+    })
+    if (!isSlide)
+      controls.push(
+        segmented(
+          'wand-scope',
+          'Wand reach',
+          WAND_SCOPES,
+          wand.volume ? 'volume' : 'slice',
+        ),
+      )
   }
   if (state.slice) {
     // The slider's marks, in words, for VoiceOver and agents (1-based, as shown).
@@ -251,7 +260,8 @@ export function setStageControl(
       }
       // The stage's tool buttons toggle, so press only to change.
       if (value !== control.value) {
-        if (id === 'magnify') actions.magnify()
+        if (id === 'display') actions.display?.()
+        else if (id === 'magnify') actions.magnify()
         else if (id === 'box') actions.box()
         else if (id === 'measure') actions.measure()
         else if (id === 'shapes') actions.shapes()
@@ -318,7 +328,7 @@ export const stageControlSurface: HostedControls = {
   update(id, patch) {
     const current = live?.()
     if (!current)
-      throw new Error('No volume is shown yet, so no stage controls.')
+      throw new Error('No volume or slide is shown yet, so no stage controls.')
     return setStageControl(current, id, patch)
   },
   add() {

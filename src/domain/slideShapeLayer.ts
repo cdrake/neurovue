@@ -17,13 +17,20 @@ import {
   UIKitTextOverlay,
 } from '@niivue/uikit'
 import type { SlideShapeHistory } from './slideShapes'
-import { DRAW_COLORS, hexColor, LABEL_SIZE } from './stageControls'
+import {
+  DRAW_COLORS,
+  hexColor,
+  INK,
+  LABEL_SIZE,
+  SLIDE_BAR,
+} from './stageControls'
 
 type Frame = Parameters<UIKitLineOverlay['drawOverlay']>[0]
 
 // CSS px.
 const LINE_WIDTH = 2
 const TEXT_OUTLINE = 2
+const SCALE_TEXT = 13
 const PAD = 4
 const HANDLE_EDGE = [0.2, 0.2, 0.2, 1]
 
@@ -157,6 +164,30 @@ export class SlideShapeLayer {
           outlineWidthPx,
         })
       }
+    }
+
+    // The slide's scale, just above the name bar.
+    const { scaleBar } = slideOverlayContent(
+      slide,
+      this.view.screen(),
+      { measurements: [], activeMeasurement: null, selection: null },
+      { isRulerVisible: true },
+    )
+    if (scaleBar) {
+      const y = bounds.height - (SLIDE_BAR + PAD) * dpr
+      const x = scaleBar.x
+      lines.push(
+        buildLine(x, y, x + scaleBar.lengthPx, y, LINE_WIDTH * dpr, INK),
+      )
+      if (metrics)
+        texts.push({
+          str: scaleBar.label,
+          x,
+          y: y - 6 * dpr,
+          sizePx: SCALE_TEXT * dpr,
+          color: INK,
+          outlineWidthPx,
+        })
     }
 
     this.lines.setLines(lines)

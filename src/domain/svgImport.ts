@@ -123,7 +123,10 @@ export function pastedSVG(text: string): string | null {
     : null
 }
 
-function centred(shapes: ImportedShape[], centre: Point): ImportedShape[] {
+export function centred(
+  shapes: ImportedShape[],
+  centre: Point,
+): ImportedShape[] {
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity

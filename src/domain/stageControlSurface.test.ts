@@ -85,6 +85,22 @@ test('lists what the stage shows', () => {
   ])
 })
 
+test('a slide lists no scan-only controls', () => {
+  const ids = stageControlStates({
+    ...state,
+    isSlide: true,
+    display: false,
+    look: null,
+    slice: null,
+    draw: state.draw && { ...state.draw, active: true, hasDrawing: true },
+    wand: { tolerance: 0.1, volume: false },
+  }).map(({ id }) => id)
+  expect(ids).toContain('display')
+  expect(ids).toContain('trace')
+  for (const id of ['view-mode', 'interpolate', 'wand-scope'])
+    expect(ids).not.toContain(id)
+})
+
 test('sets controls through the stage actions', () => {
   const { calls, actions } = recorder()
   const live = { state, actions }

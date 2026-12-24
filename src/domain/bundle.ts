@@ -6,8 +6,9 @@ import type { BlockSettings } from './blocks'
 import { type ClipPlane, resolveRuntimeCapabilities } from './desktop'
 import { keepPickedFile } from './openedFiles'
 import type { RenderShading } from './shading'
+import { type PackedInk, parsePackedInk } from './slideFiles'
 import { parseSlideShapes, type SlideShape } from './slideShapes'
-import type { SlideFrame } from './slides'
+import { parseSlideDisplay, type SlideFrame } from './slides'
 
 // A NeuroVue bundle (`.nvb`) is a self-describing, transport-agnostic
 // hand-off of one or more volumes plus the views set up over them. See the Rust
@@ -119,6 +120,7 @@ export interface SlidePane {
       url?: string
       resource?: string
       shapes?: SlideShape[]
+      ink?: PackedInk
     }
   }
 }
@@ -743,11 +745,18 @@ export function bundleViewsReadable(
 }
 
 /** The slide a slide bundle's view shows: its URL, the saved frame (null,
- *  opening fitted, when it can't make a scale) and the shapes drawn on it.
+ *  opening fitted, when it can't make a scale), the shapes and the ink on it.
  *  Undefined for other bundles. */
 export function bundleSlide(
   bundle: Pick<BundleReadResult, 'manifest' | 'view'>,
-): { url: string; frame: SlideFrame | null; shapes: SlideShape[] } | undefined {
+):
+  | {
+      url: string
+      frame: SlideFrame | null
+      shapes: SlideShape[]
+      ink: PackedInk | null
+    }
+  | undefined {
   // A slide pane stands in a view's panes in place of a BundlePane.
   const slide = (focusedPane(bundle.view)?.app as Partial<SlidePane['app']>)
     ?.slide
@@ -762,8 +771,9 @@ export function bundleSlide(
     pair(center) && pair(extent) && extent.every((side) => side > 0)
   return {
     url,
-    frame: usable ? { center, extent } : null,
+    frame: usable ? { center, extent, ...parseSlideDisplay(slide) } : null,
     shapes: parseSlideShapes(slide.shapes),
+    ink: parsePackedInk(slide.ink),
   }
 }
 

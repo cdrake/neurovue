@@ -51,6 +51,14 @@ import type {
   VolumeMetadata,
 } from '../domain/desktop'
 import { fetchVolumeMetadata, rawVolumeUrl } from '../domain/desktop'
+import {
+  DRAW_SIZES,
+  DRAW_TOOLS,
+  type DrawToolId,
+  LONG_PRESS_MS,
+  PEN_SHAPE_CIRCLE,
+  pencilBrushSize,
+} from '../domain/drawTools'
 import { fileKey, mergeKept } from '../domain/keptWork'
 import { type ResolvedWindow, showAllWindow } from '../domain/layerWindow'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
@@ -623,22 +631,6 @@ function penStyle(
   return { fillColor: [r, g, b, 0], strokeColor: [r, g, b, 1] }
 }
 
-// Brush widths in voxels; a pencil varies each with pressure and tilt.
-const DRAW_SIZES = [
-  { size: 1, name: 'Fine', shortName: 'Fine' },
-  { size: 3, name: 'Medium', shortName: 'Med' },
-  { size: 7, name: 'Broad', shortName: 'Broad' },
-] as const
-
-const DRAW_TOOLS = [
-  { id: 'pen', label: 'Pen' },
-  { id: 'fill', label: 'Fill' },
-  { id: 'bucket', label: 'Bucket' },
-  { id: 'wand', label: 'Wand' },
-  { id: 'eraser', label: 'Erase' },
-] as const
-type DrawToolId = (typeof DRAW_TOOLS)[number]['id']
-
 // NiiVue annotation tools; shapes take the pen's colour.
 const SHAPE_TOOLS = [
   { id: 'freehand', label: 'Free' },
@@ -669,24 +661,6 @@ interface AnnotationStyle {
   fillColor: number[]
   strokeColor: number[]
   strokeWidth: number
-}
-
-// PEN_SHAPE.CIRCLE: a round brush, as a pencil makes.
-const PEN_SHAPE_CIRCLE = 1
-
-/**
- * The brush for one point of a pencil stroke: from a third of `size` at the
- * lightest touch to twice it pressed hard, and up to twice that again with
- * the pencil laid on its side (altitude 0; upright is π/2).
- */
-function pencilBrushSize(size: number, event: PointerEvent): number {
-  const pressure = event.pressure > 0 ? event.pressure : 0.5
-  const altitude =
-    (event as PointerEvent & { altitudeAngle?: number }).altitudeAngle ??
-    Math.PI / 2
-  const tilt = 1 - Math.min(1, Math.max(0, altitude / (Math.PI / 2)))
-  const scaled = size * (0.35 + 1.65 * pressure) * (1 + tilt)
-  return Math.max(1, Math.round(scaled))
 }
 
 // Researchers expect orthogonal slices first; the 3D render is one click away.
@@ -2986,9 +2960,9 @@ export function NiivueStage({
           text={shapeMenu.text}
           area={shapeMenu.area}
           isText={shapeMenu.isText}
-          colors={DRAW_COLORS}
+          colors={shapeMenu.isText ? DRAW_COLORS : undefined}
           label={shapeMenu.label}
-          textScale={shapeMenu.textScale}
+          textScale={shapeMenu.isText ? shapeMenu.textScale : undefined}
           onRestyle={restyleText}
           onSave={saveShapeLabel}
           onClose={closeShapeMenu}
@@ -3160,8 +3134,6 @@ function applyBlockExplode(nv: NiiVueLike, blocks: BlockSettings): void {
 
 // Two taps on the same brick this close together view it on its own.
 const DOUBLE_TAP_MS = 400
-// iOS's own long-press delay.
-const LONG_PRESS_MS = 500
 
 // Outline `selection`'s brick where the render draws it and dim the other
 // bricks of the base volume; null (or an untiled volume) clears both.

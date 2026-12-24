@@ -1600,6 +1600,108 @@ button {
   white-space: nowrap;
 }
 
+.nv-slide-value {
+  overflow: hidden;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nv-slide-value:empty {
+  display: none;
+}
+
+/* Channels and planes, under the canvas tools; over them in a short pane. */
+.nv-slide-display {
+  --top: min(var(--tools-bottom, 56px) + 8px, max(8px, 100% - 230px));
+  position: absolute;
+  z-index: 10;
+  top: var(--top);
+  left: 14px;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - var(--top) - 68px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #12130f;
+  color: var(--text);
+  font-size: 0.8125rem;
+}
+
+.nv-slide-display label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+}
+
+.nv-slide-display > :first-child label {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+}
+
+.nv-slide-display .nv-slide-channels {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.nv-slide-display .nv-slide-channels input[type="number"] {
+  width: 4.25rem;
+  min-width: 0;
+}
+
+@media (max-width: 420px) {
+  .nv-slide-display .nv-slide-channels input[type="number"] {
+    width: 3.75rem;
+  }
+}
+
+.nv-slide-display input[type="color"] {
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* Which channel a contrast drag sets: the slide view has no contrast drag. */
+.nv-slide-channels input[type="radio"],
+.nv-slide-channels .head > :last-child,
+.nv-slide-channels label.row {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .nv-slide-display label,
+  .nv-slide-display input,
+  .nv-slide-display select {
+    min-height: 44px;
+  }
+
+  .nv-slide-display input[type="number"],
+  .nv-slide-display select {
+    /* Under 16px, iOS zooms the page into the field. */
+    font-size: max(16px, 0.8125rem);
+  }
+
+  .nv-slide-display input[type="checkbox"] {
+    width: 24px;
+  }
+
+  .nv-slide-display input[type="color"] {
+    width: 44px;
+  }
+}
+
 .nv-slide-button {
   display: inline-grid;
   place-items: center;
