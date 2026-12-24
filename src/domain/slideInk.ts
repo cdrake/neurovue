@@ -16,6 +16,11 @@ const TILE_WAIT_MS = 8000
 // NVSlide.thumbnailBitmap fetches no more; the rest would read as black.
 const MAX_TILES = 64
 
+// What SlideDrawing keeps; undoing past its oldest would wrap to its newest.
+const MAX_UNDO = 10
+/** Undo steps left, kept with the drawing across a close and reopen. */
+const undoSteps = new WeakMap<SlideDrawing, number>()
+
 /** Colour by label, as ImageData's little-endian words; 0 is clear. */
 const INK_COLORS = new Uint32Array(256)
 for (let label = 1; label < 256; label++) {
@@ -98,6 +103,15 @@ export class SlideInk {
     return this.painted
   }
 
+  get canUndo(): boolean {
+    return this.steps > 0
+  }
+
+  /** Whether a pencil is drawing now, so touches are a resting palm. */
+  get isPencilDown(): boolean {
+    return this.isPencil && this.stroke !== null
+  }
+
   /** The layer when it holds ink. */
   get painting(): SlideDrawing | null {
     return this.painted ? this.drawing : null
@@ -115,12 +129,15 @@ export class SlideInk {
   }
 
   undo(): void {
-    if (this.drawing?.undo()) this.refresh()
+    if (!this.drawing || !this.canUndo) return
+    undoSteps.set(this.drawing, this.steps - 1)
+    this.drawing.undo()
+    this.refresh()
   }
 
   clear(): void {
     if (!this.painted || !this.drawing) return
-    this.drawing.beginStroke()
+    this.begin()
     this.drawing.clear()
     this.refresh()
   }
@@ -128,7 +145,7 @@ export class SlideInk {
   /** Swap in a mask's labels, as one undoable step. */
   load(labels: Uint8Array): void {
     const drawing = this.ensure()
-    drawing.beginStroke()
+    this.begin()
     drawing.img.set(labels)
     this.refresh()
   }
@@ -183,9 +200,11 @@ export class SlideInk {
 
   private readonly onDown = (event: PointerEvent): void => {
     if (this.stroke) {
-      // A second finger pinches: the first one's mark was not meant.
-      if (event.pointerType === 'touch') this.cancelStroke()
-      return
+      // A second finger pinches: the first one's mark was not meant. Nor was
+      // a palm's that landed before the pencil.
+      if (event.pointerType === 'mouse' || this.isPencilDown) return
+      this.cancelStroke()
+      if (event.pointerType === 'touch') return
     }
     if (event.pointerType === 'pen') this.isPencil = true
     if (
@@ -204,7 +223,7 @@ export class SlideInk {
       brush: this.brushFor(event),
     }
     if (this.isTapTool) return
-    this.ensure().beginStroke()
+    this.begin()
     this.mark(start, start)
   }
 
@@ -232,7 +251,7 @@ export class SlideInk {
       const [x, y] = this.at(event)
       if (!this.isOn([x, y])) return
       if (tool === 'wand') return void this.wand(x, y)
-      drawing.beginStroke()
+      this.begin()
       drawing.bucketFill(x, y, this.pen)
     }
     // A pen stroke is on show already; a fill or flood reaches past it.
@@ -251,6 +270,16 @@ export class SlideInk {
     return this.tool === 'wand' || this.tool === 'bucket'
   }
 
+  private get steps(): number {
+    return (this.drawing && undoSteps.get(this.drawing)) ?? 0
+  }
+
+  private begin(): void {
+    const drawing = this.ensure()
+    drawing.beginStroke()
+    undoSteps.set(drawing, Math.min(MAX_UNDO, this.steps + 1))
+  }
+
   private cancelStroke(): void {
     const { stroke } = this
     this.stroke = null
@@ -261,6 +290,8 @@ export class SlideInk {
     const drawing = this.ensure()
     const pen = this.tool === 'eraser' ? 0 : this.pen
     const size = this.tool === 'fill' ? 1 : (this.stroke?.brush ?? 1)
+    // A line leaves its first point out, so a dab needs its own.
+    drawing.point(...from, pen, size, true, PEN_SHAPE_CIRCLE)
     drawing.line(...from, ...to, pen, size, true, PEN_SHAPE_CIRCLE)
     this.painted = true
     this.touch([
@@ -298,7 +329,7 @@ export class SlideInk {
     if (!bitmap || slide.pendingCount > 0)
       return this.on.error('The slide is still loading. Try the wand again.')
     const drawing = this.ensure()
-    drawing.beginStroke()
+    this.begin()
     const count = drawing.magicWand(
       this.colours(bitmap, drawing),
       x,
@@ -308,8 +339,8 @@ export class SlideInk {
       pen,
       true,
     )
-    if (count === 0) drawing.undo()
-    this.refresh()
+    if (count === 0) this.undo()
+    else this.refresh()
   }
 
   private colours(

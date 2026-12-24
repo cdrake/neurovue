@@ -116,6 +116,10 @@ export function AgentSetupHelp({
       <p className="nv-controls-hint">
         NeuroVue serves MCP at <code>{url}</code>. {serverState(status)}
       </p>
+      <p className="nv-controls-hint">
+        Agents can open files in your home folder, or only in the folders you
+        choose in View → Agent Folders….
+      </p>
       {agentClients(url).map((client) => (
         <section key={client.title}>
           <h3>{client.title}</h3>

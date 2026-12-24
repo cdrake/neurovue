@@ -59,7 +59,7 @@ import {
   PEN_SHAPE_CIRCLE,
   pencilBrushSize,
 } from '../domain/drawTools'
-import { fileKey, mergeKept } from '../domain/keptWork'
+import { fileKey, type KeptWork, mergeKept } from '../domain/keptWork'
 import { type ResolvedWindow, showAllWindow } from '../domain/layerWindow'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import { traceMaskSlice } from '../domain/maskTrace'
@@ -107,6 +107,7 @@ import {
 } from '../domain/svgExport'
 import { pastedSVG, svgPolygons } from '../domain/svgImport'
 import { loadUIKitFont } from '../domain/uikitLayer'
+import { useToolKeys } from '../hooks/useToolKeys'
 import { isEditableTarget } from './ControlsHelp'
 import { ShapeLabelMenu } from './ShapeLabelMenu'
 import { StageControlsMirror } from './StageControlsMirror'
@@ -119,6 +120,8 @@ export interface StageViewTarget {
   drawings: Record<string, File | null>
   /** The fileKey whose kept work this view replaces; see mergeKept. */
   own: string | null
+  /** Everything kept, put back as it was before the view joins it. */
+  work?: Pick<KeptWork, 'annotations' | 'drawings'>
   camera: BundleCamera | null
   hiddenLabels: Record<string, number[]>
   controls: Record<string, ControlValue> | null
@@ -233,6 +236,7 @@ interface NiivueStageProps {
   viewTarget?: StageViewTarget | null
   // Filled with a reader of the scene state a saved view keeps.
   snapshotRef?: { current: (() => StageSnapshot) | null }
+  keptWorkRef: { current: KeptWork }
   onClipPlaneDepthChange: (planeId: string, depth: number) => void
   // Make a clip plane the active (on-screen depth-slider / wheel) target.
   onClipPlaneActivate?: (planeId: string) => void
@@ -400,6 +404,10 @@ export interface NiiVueLike {
     listener: (event: CustomEvent<AnnotationChangedDetail>) => void,
   ): void
   addEventListener?(
+    type: 'drawingChanged',
+    listener: (event: CustomEvent<{ action: string }>) => void,
+  ): void
+  addEventListener?(
     type: 'change',
     listener: (
       event: CustomEvent<{ property: string; value: unknown }>,
@@ -413,6 +421,10 @@ export interface NiiVueLike {
   removeEventListener?(
     type: 'annotationChanged',
     listener: (event: CustomEvent<AnnotationChangedDetail>) => void,
+  ): void
+  removeEventListener?(
+    type: 'drawingChanged',
+    listener: (event: CustomEvent<{ action: string }>) => void,
   ): void
   removeEventListener?(
     type: 'sliceTypeChange',
@@ -790,6 +802,7 @@ export function NiivueStage({
   crosshairTarget,
   viewTarget,
   snapshotRef,
+  keptWorkRef,
   onClipPlaneDepthChange,
   onClipPlaneActivate,
   onClipPlaneCycle,
@@ -877,15 +890,6 @@ export function NiivueStage({
   // re-runs once NiiVue has computed per-volume stats (robust range / peak) —
   // needed to seed a stat overlay's default threshold from its data.
   const [loadedVersion, setLoadedVersion] = useState(0)
-  // Each base volume's annotations (getAnnotationsJSON), kept across the
-  // instance a reload replaces, by fileKey; seeded by an opened bundle.
-  const annotationsByBaseRef = useRef(new Map<string, string>())
-  // Each base volume's drawing, kept the same way but gzipped (a mask is one
-  // byte per voxel): null when there is none, or a promise of null when it
-  // couldn't be saved.
-  const drawingsByBaseRef = useRef(
-    new Map<string, Promise<File | null> | null>(),
-  )
   // A go-to that arrives while a viewer is loading waits for its volumes:
   // setCrosshairPos before then is lost (a bundle's slice, and so its shapes).
   const pendingCrosshairRef = useRef<{ mm: [number, number, number] } | null>(
@@ -1251,13 +1255,13 @@ export function NiivueStage({
       // A half-loaded instance or view has none of the base's work yet.
       if (localNv && isLoaded && !pendingViewRef.current && primaryItem) {
         const key = fileKey(primaryItem)
-        annotationsByBaseRef.current.set(
+        keptWorkRef.current.annotations.set(
           key,
           localNv.getAnnotationsJSON?.() ?? '[]',
         )
         const img = localNv.drawingVolume?.img
         if (img) {
-          drawingsByBaseRef.current.set(
+          keptWorkRef.current.drawings.set(
             key,
             img.some(Boolean) ? keepDrawing(localNv) : null,
           )
@@ -1739,6 +1743,28 @@ export function NiivueStage({
     setToolMode((current) => (current === next ? null : next))
   }
 
+  function markChanged(): void {
+    if (primaryItem && !isAttachingRef.current && !pendingViewRef.current)
+      keptWorkRef.current.changed.add(fileKey(primaryItem))
+  }
+  const markChangedRef = useRef(markChanged)
+  markChangedRef.current = markChanged
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadedVersion re-attaches to a fresh instance.
+  useEffect(() => {
+    const nv = nvRef.current
+    if (!nv?.addEventListener) return
+    const onEdit = (event: CustomEvent<{ action: string }>): void => {
+      if (!['create', 'close', 'load'].includes(event.detail.action))
+        markChangedRef.current()
+    }
+    nv.addEventListener('drawingChanged', onEdit)
+    nv.addEventListener('annotationChanged', onEdit)
+    return () => {
+      nv.removeEventListener?.('drawingChanged', onEdit)
+      nv.removeEventListener?.('annotationChanged', onEdit)
+    }
+  }, [loadedVersion])
+
   function undoDrawing(): void {
     nvRef.current?.drawUndo?.()
   }
@@ -1750,6 +1776,7 @@ export function NiivueStage({
     if (!nv || !img) return
     nv.drawAddUndoBitmap?.()
     img.fill(0)
+    markChanged()
     nv.refreshDrawing?.()
     drawingSlicesRef.current?.update()
     bumpDrawingRevision()
@@ -1761,17 +1788,19 @@ export function NiivueStage({
   }
 
   const isBoxActive = toolMode === 'box' && loadedVersion > 0
-  // Escape leaves measure, shapes or box, like finishing with any other tool.
-  const isAnnotating = isMeasureActive || isShapesActive || isBoxActive
-  useEffect(() => {
-    if (!isAnnotating) return
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key !== 'Escape' || isEditableTarget(event.target)) return
-      setToolMode(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isAnnotating])
+  useToolKeys(
+    isMeasureActive || isShapesActive || isBoxActive || isDrawActive,
+    {
+      leave: () => setToolMode(null),
+      undo: () => {
+        if (isDrawActive) undoDrawing()
+        else if (!isBoxActive) nvRef.current?.annotationUndo?.()
+      },
+      redo: () => {
+        if (isMeasureActive || isShapesActive) nvRef.current?.annotationRedo?.()
+      },
+    },
+  )
 
   // Pasting SVG markup or path data places it like Import SVG; text fields keep their paste.
   const placeSVGRef = useRef(placeSVG)
@@ -1882,6 +1911,7 @@ export function NiivueStage({
     if (interpolateMaskSlices(bitmap, dims, axis) === 0) return
     nv.drawAddUndoBitmap?.()
     img.set(bitmap)
+    markChanged()
     nv.refreshDrawing?.()
     drawingSlicesRef.current?.update()
     bumpDrawingRevision()
@@ -1997,6 +2027,7 @@ export function NiivueStage({
           `${file.name} isn't a mask for this volume: it needs to be a uint8 NIfTI on the same grid.`,
         )
       }
+      markChanged()
       setHasDrawing(true)
     } catch (error) {
       showMaskError(error)
@@ -2029,8 +2060,8 @@ export function NiivueStage({
     isStale: () => boolean,
   ): Promise<void> {
     const key = fileKey(item)
-    nv.loadAnnotationsJSON?.(annotationsByBaseRef.current.get(key) ?? '[]')
-    const kept = drawingsByBaseRef.current.get(key)
+    nv.loadAnnotationsJSON?.(keptWorkRef.current.annotations.get(key) ?? '[]')
+    const kept = keptWorkRef.current.drawings.get(key)
     const drawing = await kept
     if (isStale()) return
     const isRestored = drawing ? await nv.loadDrawing?.(drawing) : !kept
@@ -2047,16 +2078,22 @@ export function NiivueStage({
   // reloads nothing, so apply it here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new target applies; a load applies it in attach.
   useEffect(() => {
-    if (!viewTarget) return
+    const work = keptWorkRef.current
+    if (!viewTarget || work.view === viewTarget) return
+    work.view = viewTarget
     const { annotations, drawings, own } = viewTarget
+    if (viewTarget.work) {
+      work.annotations = new Map(viewTarget.work.annotations)
+      work.drawings = new Map(viewTarget.work.drawings)
+    }
     mergeKept(
-      annotationsByBaseRef.current,
+      keptWorkRef.current.annotations,
       annotations,
       own,
       (shapes) => shapes === '[]',
     )
     mergeKept(
-      drawingsByBaseRef.current,
+      keptWorkRef.current.drawings,
       Object.fromEntries(
         Object.entries(drawings).map(([key, drawing]) => [
           key,
@@ -2843,7 +2880,7 @@ export function NiivueStage({
   if (snapshotRef) {
     snapshotRef.current = () => {
       const nv = nvRef.current
-      const annotations = new Map(annotationsByBaseRef.current)
+      const annotations = new Map(keptWorkRef.current.annotations)
       if (nv?.volumes?.length && primaryItem && !isAttachingRef.current) {
         annotations.set(fileKey(primaryItem), nv.getAnnotationsJSON?.() ?? '[]')
       }

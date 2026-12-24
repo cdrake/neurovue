@@ -135,7 +135,7 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
     if (draw.active) {
       controls.push(
         segmented('draw-tool', 'Draw tool', draw.tools, draw.tool),
-        button('undo', 'Undo ink', draw.hasDrawing),
+        button('undo', 'Undo ink', draw.canUndo ?? draw.hasDrawing),
         button('clear-drawing', 'Clear ink', draw.hasDrawing),
         ...(isSlide
           ? []

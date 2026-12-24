@@ -2,6 +2,19 @@
 
 import type { DesktopItem } from './desktop'
 
+/** Outlives the stage, so closing a dataset and opening it again keeps it. */
+export interface KeptWork {
+  /** getAnnotationsJSON by base volume's fileKey. */
+  annotations: Map<string, string>
+  /** Drawings by the same, gzipped (a mask is one byte per voxel): null when
+   *  there is none, or a promise of null when it couldn't be saved. */
+  drawings: Map<string, Promise<File | null> | null>
+  /** Scans drawn or shaped on since a deck step last held their work. */
+  changed: Set<string>
+  /** The last saved view applied, so a new stage doesn't apply it again. */
+  view: object | null
+}
+
 /** Item ids repeat across datasets; this URL names one exact file. */
 export function fileKey(item: DesktopItem): string {
   return item.brickTemplate ?? item.id

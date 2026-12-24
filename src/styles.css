@@ -3880,12 +3880,6 @@ button {
   text-transform: uppercase;
 }
 
-.nv-controls-help h3 small {
-  margin-left: 8px;
-  color: var(--faint);
-  text-transform: none;
-}
-
 .nv-controls-help dl {
   margin: 0;
 }
@@ -3906,7 +3900,7 @@ button {
 
 .nv-controls-help kbd {
   font-family: inherit;
-  white-space: pre;
+  white-space: pre-wrap;
 }
 
 /* Acknowledgements: the build's third-party notices, wide enough for license text. */

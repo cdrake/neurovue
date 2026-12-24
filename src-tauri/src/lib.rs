@@ -968,7 +968,7 @@ fn neurovue_menu<R: tauri::Runtime>(handle: &tauri::AppHandle<R>) -> tauri::Resu
     let controls = MenuItem::with_id(
         handle,
         MENU_CONTROLS,
-        "Mouse && Keyboard Controls",
+        "Controls",
         true,
         None::<&str>,
     )?;
