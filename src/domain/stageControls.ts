@@ -154,10 +154,21 @@ const TOOL_LOOKS: Record<string, ToolLook> = {
 
 // Where the controls sit, in CSS pixels, as the HTML ones did.
 const EDGE = 14
-const TOP = 56
 const ROW_GAP = 6
+// A landscape phone has no height to spare: styles.css hides the viewer's title
+// under this same query, and the first control row takes its place.
+const SHORT_TOUCH =
+  typeof matchMedia === 'function'
+    ? matchMedia('(pointer: coarse) and (max-height: 500px)')
+    : null
+const rowTop = (): number => (SHORT_TOUCH?.matches ? EDGE : 56)
+// There the view modes stop short of the viewer's buttons (split, cycle,
+// close, full screen), as the title does.
+const VIEWER_BUTTONS = 168
 /** Below the first control row (the tools and the view modes). */
-export const TOP_RIGHT_CLEARANCE = TOP + CONTROL_HEIGHT + ROW_GAP
+export const topClearance = (): number => rowTop() + CONTROL_HEIGHT + ROW_GAP
+// The image a drawing palette must leave between itself and the tools.
+const MIN_VIEW = 120
 const GAP = 2
 const GROUP_GAP = 10
 const SWATCH = CONTROL_HEIGHT
@@ -434,12 +445,13 @@ export class StageControls implements OverlayRenderer {
     const buttons: ButtonSpec[] = []
     const segmenteds: SegmentedSpec[] = []
     const sliders: SliderSpec[] = []
+    const firstRow = rowTop()
 
     // View mode, top right.
     segmenteds.push({
       id: 'view-mode',
       x: 0,
-      y: TOP,
+      y: firstRow,
       segments: state.viewModes.map((mode) => ({
         value: mode.id,
         label: mode.label,
@@ -459,7 +471,7 @@ export class StageControls implements OverlayRenderer {
       segmenteds.push({
         id: 'look',
         x: EDGE,
-        y: TOP,
+        y: firstRow,
         segments: look.presets.map((preset) => ({
           value: preset.id,
           label: preset.label,
@@ -575,11 +587,12 @@ export class StageControls implements OverlayRenderer {
       }
     }
     if (!shown) row.length = 0
-    // A short pane with the palette up keeps only the active tool's buttons.
-    const activeGroup = row.findIndex(
-      (spec) => spec.id === (draw?.active ? 'draw' : 'shapes'),
-    )
-    if (trimmed) row.splice(0, Math.max(activeGroup, 0))
+    // A short pane with the palette up keeps only the active tool; the rest
+    // return when Hide folds the palette.
+    if (trimmed) {
+      const active = draw?.active ? 'draw' : 'shapes'
+      row.splice(0, row.length, ...row.filter((spec) => spec.id === active))
+    }
     row.unshift(
       this.toolButton('tools', 'Tools', true, {
         on: shown && !this.paletteFolded,
@@ -873,9 +886,10 @@ export class StageControls implements OverlayRenderer {
 
     // Positions, now the auto-sized controls have measured themselves.
     const modes = this.segmenteds.getLayout('view-mode')
+    const modesRight = width - (SHORT_TOUCH?.matches ? VIEWER_BUTTONS : EDGE)
     if (modes) {
       this.segmenteds.updateSegmented('view-mode', {
-        x: Math.max(EDGE, width - EDGE - modes.width),
+        x: Math.max(EDGE, modesRight - modes.width),
       })
     }
     const lookWidth = look ? (this.segmenteds.getLayout('look')?.width ?? 0) : 0
@@ -902,9 +916,8 @@ export class StageControls implements OverlayRenderer {
     }
     // A row that would run into the view modes (a narrow pane) drops below
     // them, and wraps where even the full width is too narrow (a phone).
-    const modesLeft = width - EDGE - (modes?.width ?? 0)
-    const rowY =
-      rowEnd.x + GROUP_GAP > modesLeft ? TOP + CONTROL_HEIGHT + ROW_GAP : TOP
+    const modesLeft = modesRight - (modes?.width ?? 0)
+    const rowY = rowEnd.x + GROUP_GAP > modesLeft ? topClearance() : firstRow
     const tools = { x: EDGE + lookWidth, y: rowY }
     for (const spec of row) {
       this.buttons.updateButton(
@@ -974,7 +987,7 @@ export class StageControls implements OverlayRenderer {
       const sliderWidth = Math.min(560, width * 0.82)
       const top = bottom - (layout?.height ?? CONTROL_HEIGHT)
       const size = this.palette.measure()
-      const above = size ? size.height + size.reach + ROW_GAP : 0
+      const above = size ? size.height + size.reach + MIN_VIEW : 0
       if (stackBottom + ROW_GAP > top - above) {
         this.sliders.removeSlider('slice')
       } else {
@@ -994,7 +1007,9 @@ export class StageControls implements OverlayRenderer {
       })
     }
     this.paletteCrowds =
-      size !== null && stackBottom + ROW_GAP + size.reach > floor - size.height
+      trimmed ||
+      (size !== null &&
+        stackBottom + MIN_VIEW + size.reach > floor - size.height)
     if (this.paletteCrowds && !trimmed) {
       this.layout(state, width, height, frame, true)
       return
@@ -1044,7 +1059,7 @@ export class StageControls implements OverlayRenderer {
       id,
       label,
       x: 0,
-      y: TOP,
+      y: 0,
       height: CONTROL_HEIGHT,
       enabled,
       style: options.on ? BUTTON_ON : options.style,

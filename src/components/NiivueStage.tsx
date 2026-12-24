@@ -84,7 +84,7 @@ import {
   StageControls,
   type StageControlsActions,
   type StageControlsState,
-  TOP_RIGHT_CLEARANCE,
+  topClearance,
 } from '../domain/stageControls'
 import {
   composeStackSVG,
@@ -1226,7 +1226,7 @@ export function NiivueStage({
         loadedLabelColormapsRef.current = labelColormaps
         // The views start below the first control row, so neither the tools
         // nor the view modes hide the 2D orientation label or an atlas legend.
-        nv.layoutInset = [0, TOP_RIGHT_CLEARANCE, 0, 0]
+        nv.layoutInset = [0, topClearance(), 0, 0]
         if (!cancelled) {
           if (nv.setVolume) unannouncedViewerRef.current = nv
           else onViewer?.(nv)
@@ -3726,6 +3726,8 @@ function resizeNiiVue(
   stage: HTMLDivElement | null,
 ): void {
   if (canvas) syncCanvasSize(canvas, stage)
+  // Turning a phone moves the first control row.
+  nv.layoutInset = [0, topClearance(), 0, 0]
   nv.resize?.()
   nv.drawScene()
 }
