@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BundleCamera } from '../domain/bundle'
 import type { Backend } from '../domain/desktop'
+import { fillMaskBlocks } from '../domain/maskBlocks'
 import {
   DRAW_LABEL_COLORMAP,
   loadNiiVue,
@@ -121,7 +122,15 @@ export function startPane(
   let cancelled = false
   let loaded = false
   void (async () => {
-    const [{ NiiVue }, mask] = await Promise.all([load(backend), drawing()])
+    const [{ NiiVue }, mask] = await Promise.all([
+      load(backend),
+      drawing().then((ink) => {
+        if (!ink) return null
+        const [base] = layers
+        const shape = paneLevel(base, coarse).shape ?? base.item.shape
+        return fillMaskBlocks(ink, shape[0])
+      }),
+    ])
     if (cancelled) return
     nv = new NiiVue({
       backend,
@@ -143,7 +152,7 @@ export function startPane(
     // One level: a pane does not refine in steps like the stage.
     await nv.loadVolumes([
       ...layers.map((layer, index) => ({
-        url: levelUrl(layer, coarse),
+        url: paneLevel(layer, coarse).url,
         name: layer.item.label,
         colormap: layer.colormap,
         colormapNegative: layer.colormapNegative ?? '',
@@ -156,7 +165,7 @@ export function startPane(
       ...(mask
         ? [
             {
-              url: new File([mask], 'drawing.nii.gz'),
+              url: new File([mask], 'drawing.nii'),
               name: 'Drawing',
               colormap: nv.addColormap?.(
                 'NeuroVue drawing',
@@ -211,7 +220,7 @@ export function startPane(
   }
 }
 
-function levelUrl(layer: NiivueRenderLayer, coarse: boolean): string {
+function paneLevel(layer: NiivueRenderLayer, coarse: boolean) {
   const levels = renderVolumeLevels(layer.item)
-  return levels[Math.max(0, levels.length - (coarse ? 2 : 1))].url
+  return levels[Math.max(0, levels.length - (coarse ? 2 : 1))]
 }
