@@ -1611,11 +1611,6 @@ button {
   pointer-events: auto;
 }
 
-.nv-slide-button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
 .nv-welcome-recents li {
   position: relative;
 }

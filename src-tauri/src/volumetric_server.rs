@@ -6153,10 +6153,13 @@ mod tests {
         write_nifti(&dir.join("t1.nii.gz"), [4, 4, 4], 7);
         let handle = open_offline(&json!({ "volumes": [dir.join("t1.nii.gz")] })).unwrap();
         let url = "https://example.org/slide.ome.zarr";
+        let shapes = json!([{ "tool": "arrow", "points": [{ "x": 1.5, "y": 2 }, { "x": 3, "y": 4 }], "label": "" }]);
         let view = |url: &str| BundleView {
             title: String::new(),
             notes: String::new(),
-            pane: json!({ "app": { "slide": { "url": url, "center": [10, 20], "extent": [300, 200] } } }),
+            pane: json!({ "app": { "slide": {
+                "url": url, "center": [10, 20], "extent": [300, 200], "shapes": shapes,
+            } } }),
             thumbnail: None,
             layout: None,
         };
@@ -6172,6 +6175,7 @@ mod tests {
         let slide = &read["view"]["panes"]["main"]["app"]["slide"];
         assert_eq!(slide["resource"], "slide1");
         assert_eq!(slide["extent"], json!([300, 200]));
+        assert_eq!(slide["shapes"], shapes);
         assert!(slide.get("url").is_none());
         let http = export_bundle(&handle, &out, &[], &[], &[view("http://a/b")], "t");
         assert!(http.is_err());

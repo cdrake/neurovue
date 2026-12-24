@@ -210,6 +210,7 @@ import {
 import type { BatchTarget } from './domain/pipelineTargets'
 import { readMaskFile } from './domain/saveFile'
 import { DEFAULT_RENDER_SHADING, type RenderShading } from './domain/shading'
+import type { SlideShape } from './domain/slideShapes'
 import { openSlideUrl, type SlideFrame, slideName } from './domain/slides'
 import { pushCut, stackLevels } from './domain/subvolumeStack'
 import {
@@ -417,6 +418,8 @@ export function App(): JSX.Element {
   const [slideFrame, setSlideFrame] = useState<SlideFrame | null>(null)
   // Set by SlideStage: the view on show, for Share and Export.
   const slideCaptureRef = useRef<SlideCapture | null>(null)
+  // Shapes drawn on each slide this session, by URL, so closing one keeps them.
+  const slideShapesRef = useRef(new Map<string, SlideShape[]>())
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -1654,7 +1657,15 @@ export function App(): JSX.Element {
           {
             title: '',
             notes: '',
-            pane: { app: { slide: { url, ...frame } } },
+            pane: {
+              app: {
+                slide: {
+                  url,
+                  ...frame,
+                  shapes: slideShapesRef.current.get(url),
+                },
+              },
+            },
             thumbnail,
           },
         ],
@@ -2378,6 +2389,9 @@ export function App(): JSX.Element {
       }
       // Unconditionally: this may run from a stale closure (#115).
       await clearAll()
+      // A view without shapes leaves the session's own on the slide.
+      if (slide.shapes.length > 0)
+        slideShapesRef.current.set(slide.url, slide.shapes)
       setSlideFrame(slide.frame)
       setSlideUrl(slide.url)
       setStatus(`Opening a slide from ${host}.`, 'success')
@@ -3126,6 +3140,7 @@ export function App(): JSX.Element {
           frame={slideFrame}
           onClose={() => setSlideUrl(null)}
           captureRef={slideCaptureRef}
+          shapesRef={slideShapesRef}
         />
       ) : showWelcome ? (
         <WelcomeScreen

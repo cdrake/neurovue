@@ -177,8 +177,11 @@ manifest.json
    level coarser. An older reader opens the focused pane only.
 6. **Slides:** a slide view travels as a `slide` resource linked by https URL (OME-Zarr or
    Deep Zoom), not carried: whole-slide stores run to gigabytes and are already served. Its
-   pane is `{ "app": { "slide": { "resource", "center", "extent" } } }`, in slide pixels, so it
-   reopens on the same region on any screen. Such a bundle requires `NV_slides`, so an older
+   pane is `{ "app": { "slide": { "resource", "center", "extent", "shapes" } } }`, in slide pixels, so it
+   reopens on the same region on any screen. `shapes` (optional) lists what was drawn on it, each
+   `{ "tool", "points": [{ "x", "y" }], "label", "pen", "isMeasure" }` with NiiVue's slide annotation tools and
+   the drawing pen's value as its colour (red if missing), and whether it is a measurement; a reader
+   skips ones it can't use, and builds before it ignore the list. Such a bundle requires `NV_slides`, so an older
    reader refuses it. `slidePlane` (a slide placed in a 3D scene) is not used. A slide view
    travels alone (one view, no volumes), and its URL must be https with a host. Opening one asks
    first, naming the host (and the sender, for a network send), and reaches the slide before
