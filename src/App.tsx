@@ -1420,6 +1420,7 @@ export function App(): JSX.Element {
           layers,
           camera: applied.camera,
           crosshairMm: applied.crosshairPos,
+          shapes: applied.annotations[base.id] ?? [],
         },
       ]
     })
@@ -3516,6 +3517,8 @@ export function App(): JSX.Element {
                             camera={pane.camera}
                             coarse={isAppleMobile()}
                             crosshairMm={pane.crosshairMm}
+                            drawing={pane.step.drawing}
+                            shapes={pane.shapes}
                             label={`Viewer ${pane.order + 1}: ${pane.base.label}`}
                             layers={pane.layers}
                             onFocus={() => void focusPane(pane.id)}

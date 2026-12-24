@@ -614,7 +614,7 @@ const DRAW_COLORS = [
 ] as const
 
 // The same palette as a label map, for a drawing sent back to this Mac.
-const DRAW_LABEL_COLORMAP: ColorMap = {
+export const DRAW_LABEL_COLORMAP: ColorMap = {
   R: [0, 255, 0, 0, 255, 0, 255, 255],
   G: [0, 0, 255, 0, 255, 255, 0, 255],
   B: [0, 0, 0, 255, 0, 255, 255, 255],
@@ -1646,14 +1646,7 @@ export function NiivueStage({
   useEffect(() => {
     const nv = nvRef.current
     if (!nv) return
-    // Overlapping shapes stay separate, as drawn.
-    nv.annotationMergedGroups = []
-    // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
-    nv.rulerTickWidth = 1
-    nv.rulerTickLength = 6 * dpr
-    nv.rulerTickGap = 0
-    nv.rulerLabelStyle = 'along'
-    nv.rulerFontSize = 22
+    styleAnnotations(nv, dpr)
     nv.drawScene()
   }, [loadedVersion, dpr])
 
@@ -3636,6 +3629,17 @@ function layerLoadSignature(layer: NiivueRenderLayer): string {
     .map((level) => `${level.level}:${level.raw ?? ''}`)
     .join(',')
   return `${layer.kind}:${layer.isAtlas ? 'atlas' : 'volume'}:${layer.item.id}:${layer.item.metadata}:${levels}`
+}
+
+export function styleAnnotations(nv: NiiVueLike, dpr: number): void {
+  // Overlapping shapes stay separate, as drawn.
+  nv.annotationMergedGroups = []
+  // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
+  nv.rulerTickWidth = 1
+  nv.rulerTickLength = 6 * dpr
+  nv.rulerTickGap = 0
+  nv.rulerLabelStyle = 'along'
+  nv.rulerFontSize = 22
 }
 
 /** NiiVue copies the voxels before saveDrawing yields, so the viewer can be

@@ -22,6 +22,8 @@ test('a pane whose load fails destroys its viewer and reports why', async () => 
       viewMode: 'multiplanar',
       camera: null,
       crosshairMm: null,
+      drawing: async () => null,
+      shapes: [],
       coarse: false,
     },
     (nv) => viewers.push(nv),
