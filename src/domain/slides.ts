@@ -1,4 +1,6 @@
 import {
+  addChannelColormap,
+  lookupColorMap,
   NVSlide,
   type NVSlideScreen,
   type NVSlideViewport,
@@ -42,6 +44,90 @@ export const SAMPLE_SLIDES: readonly SampleSlide[] = [
 export interface SlideFrame {
   center: [number, number]
   extent: [number, number]
+  /** The depth and time on show, and each channel's look; absent, the slide's own. */
+  plane?: { z: number; t: number }
+  channels?: SlideChannel[]
+  blend?: 'max' | 'additive'
+}
+
+export interface SlideChannel {
+  visible: boolean
+  colormap: string
+  /** Null: the slide's automatic window. */
+  calMin: number | null
+  calMax: number | null
+}
+
+type SlideDisplay = Pick<SlideFrame, 'plane' | 'channels' | 'blend'>
+
+/** The planes and channel looks as `slide` shows them now. */
+export function slideDisplay(slide: NVSlide): SlideDisplay {
+  const { z, t } = slide.planeIndex
+  const orNull = (value: number) => (Number.isFinite(value) ? value : null)
+  return {
+    plane: { z, t },
+    channels: slide.channels.map(({ visible, colormap, calMin, calMax }) => ({
+      visible,
+      colormap,
+      calMin: orNull(calMin),
+      calMax: orNull(calMax),
+    })),
+    blend: slide.channelBlend,
+  }
+}
+
+/** The usable part of a bundle's planes and channels; another device wrote it. */
+export function parseSlideDisplay(value: {
+  plane?: unknown
+  channels?: unknown
+  blend?: unknown
+}): SlideDisplay {
+  const plane = value.plane as SlideFrame['plane']
+  const { channels, blend } = value
+  const isBound = (v: unknown) => v === null || Number.isFinite(v)
+  const isIndex = (i: unknown) => Number.isInteger(i) && Number(i) >= 0
+  return {
+    ...(isIndex(plane?.z) && isIndex(plane?.t)
+      ? { plane: { z: Number(plane?.z), t: Number(plane?.t) } }
+      : {}),
+    ...(Array.isArray(channels) &&
+    channels.every(
+      (c) =>
+        typeof c?.visible === 'boolean' &&
+        typeof c.colormap === 'string' &&
+        isBound(c.calMin) &&
+        isBound(c.calMax) &&
+        (c.calMin === null || c.calMax === null || c.calMin < c.calMax),
+    )
+      ? { channels }
+      : {}),
+    ...(blend === 'max' || blend === 'additive' ? { blend } : {}),
+  }
+}
+
+/** Show the saved planes and channels; a store changed since keeps its own. */
+export function applySlideDisplay(slide: NVSlide, frame: SlideFrame): void {
+  if (frame.channels?.length === slide.channels.length)
+    frame.channels.forEach(({ visible, colormap, calMin, calMax }, c) => {
+      // The colour picker's maps are made as picked, and named by colour.
+      if (/^#[0-9a-f]{6}$/.test(colormap))
+        addChannelColormap([
+          Number.parseInt(colormap.slice(1, 3), 16),
+          Number.parseInt(colormap.slice(3, 5), 16),
+          Number.parseInt(colormap.slice(5, 7), 16),
+        ])
+      slide.setChannel(c, {
+        visible,
+        calMin: calMin ?? Number.NaN,
+        calMax: calMax ?? Number.NaN,
+        ...(lookupColorMap(colormap) ? { colormap } : {}),
+      })
+    })
+  if (frame.blend) slide.setChannelBlend(frame.blend)
+  const { plane } = frame
+  if (plane && plane.z < slide.planes.z && plane.t < slide.planes.t)
+    // One that won't load leaves the slide on its own plane.
+    slide.setPlaneIndex(plane).catch(() => {})
 }
 
 export function slideFrame(

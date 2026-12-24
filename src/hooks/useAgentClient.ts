@@ -150,11 +150,22 @@ export function useAgentClient(options: {
         // Made without a view only to learn the method names; none reads
         // the view until called.
         const methods = Object.keys(coreHandlers({ view: null as never }))
+        // A slide has the stage's controls but no viewer to redraw.
+        const controlsAlone = coreHandlers({
+          view: {
+            drawScene: () =>
+              (optionsRef.current.viewer() as HostView | null)?.drawScene(),
+          } as HostView,
+          controls: stageControlSurface,
+        })
         const handlers: Handlers = {
           ...Object.fromEntries(
             methods.map((method) => [
               method,
-              (params: Record<string, unknown>) => current()[method](params),
+              (params: Record<string, unknown>) =>
+                (method.endsWith('_control') || method === 'list_controls'
+                  ? controlsAlone
+                  : current())[method](params),
             ]),
           ),
           ...neuroVueHandlers(() => optionsRef.current.actions),

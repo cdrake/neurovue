@@ -96,7 +96,11 @@ import {
 } from './components/NiivueStage'
 import { PaneViewer } from './components/PaneViewer'
 import { RenderShadingSection } from './components/RenderShadingSection'
-import { type SlideCapture, SlideStage } from './components/SlideStage'
+import {
+  type SlideCapture,
+  SlideStage,
+  type SlideWork,
+} from './components/SlideStage'
 import { TerminalPanel } from './components/TerminalPanel'
 import { VolumeFilterPanel } from './components/VolumeFilterPanel'
 import { WelcomeScreen } from './components/WelcomeScreen'
@@ -210,7 +214,7 @@ import {
 import type { BatchTarget } from './domain/pipelineTargets'
 import { readMaskFile } from './domain/saveFile'
 import { DEFAULT_RENDER_SHADING, type RenderShading } from './domain/shading'
-import type { SlideShape } from './domain/slideShapes'
+import { packInk, unpackInk } from './domain/slideFiles'
 import { openSlideUrl, type SlideFrame, slideName } from './domain/slides'
 import { pushCut, stackLevels } from './domain/subvolumeStack'
 import {
@@ -418,8 +422,8 @@ export function App(): JSX.Element {
   const [slideFrame, setSlideFrame] = useState<SlideFrame | null>(null)
   // Set by SlideStage: the view on show, for Share and Export.
   const slideCaptureRef = useRef<SlideCapture | null>(null)
-  // Shapes drawn on each slide this session, by URL, so closing one keeps them.
-  const slideShapesRef = useRef(new Map<string, SlideShape[]>())
+  // What's drawn on each slide this session, by URL, so closing one keeps it.
+  const slideWorkRef = useRef(new Map<string, SlideWork>())
   // Probe once at startup, from the initial choice rather than state, so a
   // downgrade doesn't re-trigger it.
   useEffect(() => {
@@ -1650,6 +1654,7 @@ export function App(): JSX.Element {
           stageBundleBytes(new Uint8Array(await png.arrayBuffer())),
         )
         .catch(() => undefined)
+      const work = slideWorkRef.current.get(url)
       const bundle = {
         volumeIds: [],
         parts: [],
@@ -1662,7 +1667,8 @@ export function App(): JSX.Element {
                 slide: {
                   url,
                   ...frame,
-                  shapes: slideShapesRef.current.get(url),
+                  shapes: work?.shapes,
+                  ink: work?.drawing ? await packInk(work.drawing) : undefined,
                 },
               },
             },
@@ -2379,6 +2385,13 @@ export function App(): JSX.Element {
       // nothing. shortcut: SlideStage fetches the metadata again; pass the
       // opened slide through if that second fetch ever matters.
       setStatus(`Reaching ${host}…`)
+      let drawing: SlideWork['drawing'] = null
+      try {
+        if (slide.ink) drawing = await unpackInk(slide.ink)
+      } catch {
+        setStatus("This slide bundle's drawing can't be read.", 'error')
+        return false
+      }
       try {
         const probe = await openSlideUrl(slide.url, timeoutSignal(30_000))
         probe.dispose()
@@ -2389,9 +2402,9 @@ export function App(): JSX.Element {
       }
       // Unconditionally: this may run from a stale closure (#115).
       await clearAll()
-      // A view without shapes leaves the session's own on the slide.
-      if (slide.shapes.length > 0)
-        slideShapesRef.current.set(slide.url, slide.shapes)
+      // A view with nothing drawn leaves the session's own on the slide.
+      if (slide.shapes.length > 0 || drawing)
+        slideWorkRef.current.set(slide.url, { shapes: slide.shapes, drawing })
       setSlideFrame(slide.frame)
       setSlideUrl(slide.url)
       setStatus(`Opening a slide from ${host}.`, 'success')
@@ -3140,7 +3153,7 @@ export function App(): JSX.Element {
           frame={slideFrame}
           onClose={() => setSlideUrl(null)}
           captureRef={slideCaptureRef}
-          shapesRef={slideShapesRef}
+          workRef={slideWorkRef}
         />
       ) : showWelcome ? (
         <WelcomeScreen

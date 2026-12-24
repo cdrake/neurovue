@@ -1,9 +1,13 @@
-import type {
-  NVSlideAnnotations,
-  SlideAnnotation,
-  SlideAnnotationTool,
+import {
+  isClosedSlideTool,
+  type NVSlideAnnotations,
+  type SlideAnnotation,
+  type SlideAnnotationTool,
+  slideAnnotationOutline,
 } from '@niivue/niivue'
 import { penColor } from './stageControls'
+
+type Point = { x: number; y: number }
 
 /** A shape on a slide as a bundle keeps it, in slide pixels. */
 export type SlideShape = Pick<SlideAnnotation, 'tool' | 'points' | 'label'> & {
@@ -12,7 +16,7 @@ export type SlideShape = Pick<SlideAnnotation, 'tool' | 'points' | 'label'> & {
   /** A measurement: cleared apart from the shapes. */
   isMeasure: boolean
 }
-type DrawnShape = SlideAnnotation & Pick<SlideShape, 'pen' | 'isMeasure'>
+export type DrawnShape = SlideAnnotation & Pick<SlideShape, 'pen' | 'isMeasure'>
 
 // All NiiVue's, not just those on the palette, so a newer build's shapes load.
 const KNOWN_TOOLS: ReadonlySet<unknown> = new Set<SlideAnnotationTool>([
@@ -49,6 +53,14 @@ export function parseSlideShapes(value: unknown): SlideShape[] {
   )
 }
 
+function segmentDistance(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)
+  const t = Math.max(0, Math.min(1, along))
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
+}
+
 /**
  * A slide's shapes with their colours, which NiiVue doesn't keep, and undo and
  * redo: NiiVue's own covers handle drags only, not shapes added or cleared.
@@ -68,6 +80,8 @@ export class SlideShapeHistory {
     private readonly annotations: NVSlideAnnotations,
     initial: readonly SlideShape[],
     private readonly onChange: () => void,
+    /** A shape was drawn, rather than loaded or brought back. */
+    private readonly onDrawn?: (shape: DrawnShape) => void,
   ) {
     this.now = this.replace(initial)
     // Steps share the shapes they don't change, so long outlines aren't copied.
@@ -78,6 +92,7 @@ export class SlideShapeHistory {
     this.on('changed', (shape) =>
       this.now.map((old) => (old.id === shape.id ? { ...old, ...shape } : old)),
     )
+    this.on('removed', (shape) => this.now.filter(({ id }) => id !== shape.id))
   }
 
   get drawn(): readonly DrawnShape[] {
@@ -119,6 +134,68 @@ export class SlideShapeHistory {
     this.onChange()
   }
 
+  /** Add several shapes as one step. */
+  addAll(shapes: readonly SlideShape[]): void {
+    if (shapes.length === 0) return
+    this.record()
+    this.now = this.replace([...this.now, ...shapes])
+    this.onChange()
+  }
+
+  recolour(id: string, pen: number): void {
+    this.record()
+    this.now = this.now.map((shape) =>
+      shape.id === id ? { ...shape, pen } : shape,
+    )
+    this.onChange()
+  }
+
+  /** Name a shape; `isNew` keeps it one step with the drawing of it. */
+  setLabel(id: string, label: string, isNew: boolean): void {
+    if (this.annotations.setLabel(id, label) && isNew) this.past.pop()
+  }
+
+  remove(id: string): void {
+    this.annotations.remove(id)
+  }
+
+  /** Take back the last step for good: a text left empty. */
+  discardLast(): void {
+    this.undo()
+    this.future.pop()
+  }
+
+  /** The shape or measurement nearest `at`, within `radius` slide px. */
+  pick(at: Point, radius: number, isMeasure: boolean): DrawnShape | null {
+    let best = radius
+    let picked: DrawnShape | null = null
+    // Topmost first: the last drawn.
+    for (const shape of [...this.now].reverse()) {
+      if (shape.isMeasure !== isMeasure) continue
+      const isClosed = isClosedSlideTool(shape.tool)
+      const ring = slideAnnotationOutline(shape.tool, shape.points)
+      const points = ring.length ? ring : shape.points
+      let isInside = false
+      for (let i = 0; i < points.length; i++) {
+        const b = points[i]
+        const a = points[i - 1] ?? (isClosed ? points[points.length - 1] : b)
+        const gap = segmentDistance(at, a, b)
+        if (gap < best) {
+          best = gap
+          picked = shape
+        }
+        if (
+          a.y > at.y !== b.y > at.y &&
+          at.x < ((b.x - a.x) * (at.y - a.y)) / (b.y - a.y) + a.x
+        )
+          isInside = !isInside
+      }
+      // An outline near the press wins over a shape around it.
+      if (isClosed && isInside && !picked) picked = shape
+    }
+    return picked
+  }
+
   private record(): void {
     this.past.push(this.now)
     this.future.length = 0
@@ -133,7 +210,7 @@ export class SlideShapeHistory {
   }
 
   private on(
-    type: 'added' | 'changed',
+    type: 'added' | 'changed' | 'removed',
     next: (shape: SlideAnnotation) => DrawnShape[],
   ): void {
     this.annotations.addEventListener(type, (event) => {
@@ -141,6 +218,7 @@ export class SlideShapeHistory {
       this.record()
       this.now = next((event as CustomEvent<SlideAnnotation>).detail)
       this.onChange()
+      if (type === 'added') this.onDrawn?.(this.now[this.now.length - 1])
     })
   }
 

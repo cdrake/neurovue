@@ -168,6 +168,8 @@ const TOOL_LOOKS: Record<string, ToolLook> = {
   bezier: 'bezier',
   livewire: 'livewire',
   text: 'text',
+  // uikit has no polygon icon; the click-to-place curve is the nearest.
+  polygon: 'spline',
 }
 
 // Where the controls sit, in CSS pixels, as the HTML ones did.
@@ -187,6 +189,8 @@ const VIEWER_BUTTONS = 168
 export const topClearance = (): number => rowTop() + CONTROL_HEIGHT + ROW_GAP
 // The image a drawing palette must leave between itself and the tools.
 const MIN_VIEW = 120
+// A slide's name bar: 44 px, 8 off the edge, and a gap.
+export const SLIDE_BAR = 60
 const GAP = 2
 const GROUP_GAP = 10
 const SWATCH = CONTROL_HEIGHT
@@ -214,6 +218,10 @@ export interface ToolGroup {
 
 /** What the stage shows, from NiivueStage's state. Null hides a group. */
 export interface StageControlsState {
+  /** A slide: one flat image, so no view modes, Interpolate or wand reach. */
+  isSlide?: boolean
+  /** The slide's channels and planes panel: open or not; null hides the button. */
+  display?: boolean | null
   /** The magnifying lens: on or off; null hides the button. */
   magnify: boolean | null
   /** The lens's enlargement while it is on; null hides the slider. */
@@ -235,7 +243,7 @@ export interface StageControlsState {
     value: string | null
   } | null
   measure: ToolGroup | null
-  shapes: ToolGroup | null
+  shapes: (ToolGroup & { canUndo?: boolean; canRedo?: boolean }) | null
   draw:
     | (ToolGroup & {
         enabled: boolean
@@ -272,6 +280,7 @@ export interface StageControlsState {
 
 /** What the controls do; NiivueStage passes fresh closures each render. */
 export interface StageControlsActions {
+  display?(): void
   magnify(): void
   magnifyZoom(zoom: number): void
   box(): void
@@ -340,6 +349,8 @@ export class StageControls implements OverlayRenderer {
   private paletteCrowds = false
   private paletteFolded = false
   private host: UIKitHost | null = null
+  /** Where the tools at the top end, for a panel placed under them. */
+  toolsBottom = 0
 
   constructor(font: UIKitFont) {
     this.buttons = new UIKitButtonOverlay(font, {
@@ -463,24 +474,26 @@ export class StageControls implements OverlayRenderer {
     const buttons: ButtonSpec[] = []
     const segmenteds: SegmentedSpec[] = []
     const sliders: SliderSpec[] = []
-    const firstRow = rowTop()
+    const { isSlide = false } = state
+    const firstRow = isSlide ? EDGE : rowTop()
 
     // View mode, top right.
-    segmenteds.push({
-      id: 'view-mode',
-      x: 0,
-      y: firstRow,
-      segments: state.viewModes.map((mode) => ({
-        value: mode.id,
-        label: mode.label,
-      })),
-      value: state.viewMode,
-      enabled: state.hasVolume,
-      onChange: (value) => {
-        this.segmenteds.blur()
-        this.actions?.viewMode(value)
-      },
-    })
+    if (!isSlide)
+      segmenteds.push({
+        id: 'view-mode',
+        x: 0,
+        y: firstRow,
+        segments: state.viewModes.map((mode) => ({
+          value: mode.id,
+          label: mode.label,
+        })),
+        value: state.viewMode,
+        enabled: state.hasVolume,
+        onChange: (value) => {
+          this.segmenteds.blur()
+          this.actions?.viewMode(value)
+        },
+      })
 
     // The render's look, then measure, then draw, along the top left.
     const shown = !this.toolsHidden
@@ -502,6 +515,14 @@ export class StageControls implements OverlayRenderer {
       })
     }
     const row: ButtonSpec[] = []
+    if (state.display != null) {
+      row.push(
+        this.toolButton('display', 'Display', true, {
+          on: state.display,
+          click: () => this.actions?.display?.(),
+        }),
+      )
+    }
     if (state.magnify !== null) {
       row.push(
         this.toolButton('magnify', 'Magnify', true, {
@@ -572,9 +593,13 @@ export class StageControls implements OverlayRenderer {
           this.toolButton('clear-drawing', 'Clear ink', draw.hasDrawing, {
             click: () => this.actions?.clearDrawing(),
           }),
-          this.toolButton('interpolate', 'Interpolate', draw.hasDrawing, {
-            click: () => this.actions?.interpolate(),
-          }),
+          ...(isSlide
+            ? []
+            : [
+                this.toolButton('interpolate', 'Interpolate', draw.hasDrawing, {
+                  click: () => this.actions?.interpolate(),
+                }),
+              ]),
           this.toolButton('trace', 'Trace', draw.hasDrawing, {
             click: () => this.actions?.trace(),
           }),
@@ -670,8 +695,18 @@ export class StageControls implements OverlayRenderer {
               hide,
             ]
           : [
-              { id: 'undo', label: 'Undo', icon: 'undo' as const },
-              { id: 'redo', label: 'Redo', icon: 'redo' as const },
+              {
+                id: 'undo',
+                label: 'Undo',
+                icon: 'undo' as const,
+                enabled: shapes?.canUndo ?? true,
+              },
+              {
+                id: 'redo',
+                label: 'Redo',
+                icon: 'redo' as const,
+                enabled: shapes?.canRedo ?? true,
+              },
               hide,
             ],
         tools:
@@ -810,17 +845,18 @@ export class StageControls implements OverlayRenderer {
         format: (value) => `${Math.round(value * 100)}%`,
         onInput: (value) => this.actions?.wandTolerance(value),
       })
-      segmenteds.push({
-        id: 'wand-scope',
-        x: 0,
-        y: 0,
-        segments: WAND_SCOPES.map((scope) => ({ ...scope })),
-        value: wand.volume ? 'volume' : 'slice',
-        onChange: (value) => {
-          this.segmenteds.blur()
-          this.actions?.wandVolume(value === 'volume')
-        },
-      })
+      if (!isSlide)
+        segmenteds.push({
+          id: 'wand-scope',
+          x: 0,
+          y: 0,
+          segments: WAND_SCOPES.map((scope) => ({ ...scope })),
+          value: wand.volume ? 'volume' : 'slice',
+          onChange: (value) => {
+            this.segmenteds.blur()
+            this.actions?.wandVolume(value === 'volume')
+          },
+        })
     }
 
     // The slice slider, docked above the colorbar.
@@ -935,7 +971,8 @@ export class StageControls implements OverlayRenderer {
     // A row that would run into the view modes (a narrow pane) drops below
     // them, and wraps where even the full width is too narrow (a phone).
     const modesLeft = modesRight - (modes?.width ?? 0)
-    const rowY = rowEnd.x + GROUP_GAP > modesLeft ? topClearance() : firstRow
+    const rowY =
+      modes && rowEnd.x + GROUP_GAP > modesLeft ? topClearance() : firstRow
     const tools = { x: EDGE + lookWidth, y: rowY }
     for (const spec of row) {
       this.buttons.updateButton(
@@ -987,17 +1024,19 @@ export class StageControls implements OverlayRenderer {
         x: at.x,
         y: at.y + (CONTROL_HEIGHT - sliderHeight) / 2,
       })
-      const scopeWidth = this.segmenteds.getLayout('wand-scope')?.width ?? 0
-      this.segmenteds.updateSegmented(
-        'wand-scope',
-        flow(settings, scopeWidth, GROUP_GAP, right),
-      )
+      const scope = this.segmenteds.getLayout('wand-scope')
+      if (scope)
+        this.segmenteds.updateSegmented(
+          'wand-scope',
+          flow(settings, scope.width, GROUP_GAP, right),
+        )
     }
     // A short pane can't fit the tools above the bottom controls: they give
     // way while the tools are shown, and return when the tools fold away.
     const stackBottom =
       settings.x > EDGE ? settings.y + CONTROL_HEIGHT : nextY - ROW_GAP
-    const bottom = height - clearance.colorbar - 8
+    this.toolsBottom = stackBottom
+    const bottom = height - (isSlide ? SLIDE_BAR : clearance.colorbar + 8)
     // The palette sits above the slice slider, which gives way first.
     let floor = bottom
     if (slice) {

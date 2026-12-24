@@ -181,7 +181,12 @@ manifest.json
    reopens on the same region on any screen. `shapes` (optional) lists what was drawn on it, each
    `{ "tool", "points": [{ "x", "y" }], "label", "pen", "isMeasure" }` with NiiVue's slide annotation tools and
    the drawing pen's value as its colour (red if missing), and whether it is a measurement; a reader
-   skips ones it can't use, and builds before it ignore the list. Such a bundle requires `NV_slides`, so an older
+   skips ones it can't use, and builds before it ignore the list. Also optional: `plane`
+   (`{ "z", "t" }`) and `channels` (per channel `{ "visible", "colormap", "calMin", "calMax" }`, a
+   colormap being a NiiVue name or a `#rrggbb` ramp, a null bound the slide's automatic one), `blend`
+   (`max` or `additive`), and `ink`, the painted layer as
+   `{ "width", "height", "data" }`: one byte a pixel, row 0 first, holding the pen's value, gzipped and
+   base64, stretched over the whole slide. Such a bundle requires `NV_slides`, so an older
    reader refuses it. `slidePlane` (a slide placed in a 3D scene) is not used. A slide view
    travels alone (one view, no volumes), and its URL must be https with a host. Opening one asks
    first, naming the host (and the sender, for a network send), and reaches the slide before
