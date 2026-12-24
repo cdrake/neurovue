@@ -92,7 +92,7 @@ type MeasureTool = (typeof MEASURE_TOOLS)[number]['id']
 
 const ERROR_MS = 6000
 // The overview gives way to the tools below this width, and to a tiny pane.
-const MINIMAP_BESIDE_TOOLS = 1000
+const MINIMAP_BESIDE_TOOLS = 1200
 const MINIMAP_LEAST = { width: 360, height: 300 }
 
 /** What was drawn on a slide, kept while the app is open. */

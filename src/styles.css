@@ -1617,7 +1617,7 @@ button {
 
 /* Channels and planes, under the canvas tools; over them in a short pane. */
 .nv-slide-display {
-  --top: min(var(--tools-bottom, 56px) + 8px, max(8px, 100% - 230px));
+  --top: min(var(--tools-bottom, 56px) + 8px, max(8px, 100% - 210px));
   position: absolute;
   z-index: 10;
   top: var(--top);
