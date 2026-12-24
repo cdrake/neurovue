@@ -40,27 +40,48 @@ test('a slide bundle with a broken frame opens fitted instead of failing', () =>
 test('undo steps back through drawn, reshaped and cleared slide shapes', () => {
   const p = (x: number, y: number) => ({ x, y })
   const saved = parseSlideShapes([
-    { tool: 'arrow', points: [p(0, 0), p(5, 5)], label: 'saved' },
+    {
+      tool: 'arrow',
+      points: [p(0, 0), p(5, 5)],
+      label: 'saved',
+      pen: 3,
+      isMeasure: true,
+    },
     // Another device's file: these must not reach the slide.
     { tool: 'laser', points: [p(0, 0)] },
     { tool: 'ellipse', points: [p(0, 0), { x: 'a', y: 1 }] },
     null,
   ])
   expect(saved).toHaveLength(1)
+  expect(
+    parseSlideShapes([{ tool: 'arrow', points: [p(0, 0), p(5, 5)] }])[0]?.pen,
+  ).toBe(1)
 
   const slide = new NVSlideAnnotations(() => undefined)
   const history = new SlideShapeHistory(slide, saved, () => {})
   expect(history.canUndo).toBe(false)
 
+  history.pen = 2
   const box = slide.add('rectangle', [p(0, 0), p(10, 10)])
   slide.setPoints(box?.id ?? '', [p(0, 0), p(20, 20)])
-  history.clear()
-  expect(slide.list()).toHaveLength(0)
+  history.clear(false)
+  expect(slide.list()).toHaveLength(1)
   history.undo()
   expect(slide.list()[1]?.points[1]).toEqual(p(20, 20))
   history.undo()
   expect(slide.list()[1]?.points[1]).toEqual(p(10, 10))
+  history.redo()
+  expect(slide.list()[1]?.points[1]).toEqual(p(20, 20))
+  // Undo adds the shapes afresh, with new ids; the colours must follow.
+  expect(history.shapes.map(({ pen }) => pen)).toEqual([3, 2])
+  history.undo()
   history.undo()
   expect(history.shapes).toEqual(saved)
   expect(history.canUndo).toBe(false)
+
+  slide.add('arrow', [p(1, 1), p(2, 2)])
+  expect(history.canRedo).toBe(false)
+  // Clearing the shapes keeps the measurement.
+  history.clear(false)
+  expect(history.shapes).toEqual(saved)
 })

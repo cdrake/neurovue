@@ -82,6 +82,7 @@ import {
 } from '../domain/stageControlSurface'
 import {
   COARSE_POINTER,
+  DRAW_COLORS,
   StageControls,
   type StageControlsActions,
   type StageControlsState,
@@ -601,18 +602,6 @@ export const VIEW_MODES: Array<{
     sliceType: NIVUE_SLICE_TYPE_RENDER,
   },
 ]
-// NiiVue's drawing palette (its `_draw` colormap): a pen's label value is
-// its color, on the iPad and on the Mac the drawing goes back to.
-const DRAW_COLORS = [
-  { value: 1, name: 'Red', css: '#ff0000' },
-  { value: 2, name: 'Green', css: '#00ff00' },
-  { value: 3, name: 'Blue', css: '#0000ff' },
-  { value: 4, name: 'Yellow', css: '#ffff00' },
-  { value: 5, name: 'Cyan', css: '#00ffff' },
-  { value: 6, name: 'Magenta', css: '#ff00ff' },
-  { value: 7, name: 'White', css: '#ffffff' },
-] as const
-
 // The same palette as a label map, for a drawing sent back to this Mac.
 export const DRAW_LABEL_COLORMAP: ColorMap = {
   R: [0, 255, 0, 0, 255, 0, 255, 255],

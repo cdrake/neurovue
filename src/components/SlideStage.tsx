@@ -4,15 +4,25 @@ import {
   type NVSlideAttribution,
   type SlideView,
 } from '@niivue/niivue'
-import { LoaderCircle, Shapes, X } from 'lucide-react'
-import { type JSX, type RefObject, useEffect, useRef, useState } from 'react'
+import { LoaderCircle, X } from 'lucide-react'
+import {
+  type JSX,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { thumbnailPng } from '../domain/bundle'
 import type { Backend } from '../domain/desktop'
 import {
+  SLIDE_MEASURE_TOOLS,
   SLIDE_SHAPE_TOOLS,
+  type SlideMeasureTool,
   SlidePalette,
   type SlideShapeTool,
 } from '../domain/slidePalette'
+import { SlideShapeLayer } from '../domain/slideShapeLayer'
 import { type SlideShape, SlideShapeHistory } from '../domain/slideShapes'
 import {
   frameViewport,
@@ -21,13 +31,14 @@ import {
   slideFrame,
   slideName,
 } from '../domain/slides'
+import { DRAW_COLORS } from '../domain/stageControls'
 import { loadUIKitFont } from '../domain/uikitLayer'
 
 // A 2D microscopy slide (OME-Zarr or Deep Zoom) on its own canvas, streamed
 // tile by tile. Pan by drag, zoom by pinch or wheel (NVSlideController).
 // Opens on `frame` when given (a saved view), else fits the slide;
-// `captureRef` reads the view on show and its picture, for a save. With Shapes
-// on, a drag draws; two fingers, the wheel or the right button still move.
+// `captureRef` reads the view on show and its picture, for a save. With Measure
+// or Shapes on, a drag draws; two fingers, the wheel or the right button still move.
 // `shapesRef` keeps each slide's shapes, by URL.
 export function SlideStage({
   backend,
@@ -54,8 +65,11 @@ export function SlideStage({
   const [history, setHistory] = useState<SlideShapeHistory | null>(null)
   const [palette, setPalette] = useState<SlidePalette | null>(null)
   const paletteRef = useRef<SlidePalette | null>(null)
-  const [isDrawing, setIsDrawing] = useState(false)
+  const [mode, setMode] = useState<'measure' | 'shapes' | null>(null)
+  const [isFolded, setIsFolded] = useState(false)
+  const [pen, setPen] = useState(1)
   const [tool, setTool] = useState<SlideShapeTool>('freehand')
+  const [measureTool, setMeasureTool] = useState<SlideMeasureTool>('line')
   // The history changes in place; this redraws what shows its state.
   const [, setRevision] = useState(0)
 
@@ -70,6 +84,7 @@ export function SlideStage({
     const abort = new AbortController()
     let slide: NVSlide | null = null
     let opened: SlideView | null = null
+    let layer: SlideShapeLayer | null = null
     let pending = frame
     setError(null)
     setAttribution(null)
@@ -82,6 +97,8 @@ export function SlideStage({
         opened = await createSlideView(canvas, {
           backend,
           slide,
+          // SlideShapeLayer draws the shapes.
+          controllerOverlay: false,
           // After the first fit, so the saved view wins; once, so later
           // resizes keep what's on show.
           onBeforeRender: (screen) => {
@@ -106,11 +123,14 @@ export function SlideStage({
               setRevision((revision) => revision + 1)
             },
           )
+          const drawing = new SlideShapeLayer(live, drawn)
+          layer = drawing
           setHistory(drawn)
           setView(live)
           loadUIKitFont()
             .then((font) => {
               if (abort.signal.aborted) return
+              drawing.setFont(font)
               paletteRef.current = new SlidePalette(live, font)
               setPalette(paletteRef.current)
             })
@@ -141,6 +161,7 @@ export function SlideStage({
       captureRef.current = null
       paletteRef.current?.destroy()
       paletteRef.current = null
+      layer?.destroy()
       setPalette(null)
       setHistory(null)
       setView(null)
@@ -153,70 +174,170 @@ export function SlideStage({
 
   useEffect(() => {
     if (view?.controller)
-      view.controller.annotationTool = isDrawing ? tool : null
-  }, [view, isDrawing, tool])
+      view.controller.annotationTool =
+        mode === 'measure' ? measureTool : mode && tool
+  }, [view, mode, tool, measureTool])
+
+  useEffect(() => {
+    if (!history) return
+    history.isMeasuring = mode === 'measure'
+    // Measurements are red, as on a scan.
+    history.pen = mode === 'measure' ? 1 : pen
+  }, [history, mode, pen])
+
+  const onShapes = useCallback(() => {
+    setIsFolded(false)
+    setMode(mode === 'shapes' && !isFolded ? null : 'shapes')
+  }, [mode, isFolded])
+  const onMeasure = useCallback(() => {
+    setIsFolded(false)
+    setMode(mode === 'measure' ? null : 'measure')
+  }, [mode])
 
   const canUndo = history?.canUndo ?? false
-  const canClear = (history?.shapes.length ?? 0) > 0
+  const canRedo = history?.canRedo ?? false
+  const canClear = history?.drawn.some((s) => !s.isMeasure) ?? false
+  const canClearMeasure = history?.drawn.some((s) => s.isMeasure) ?? false
   useEffect(() => {
-    palette?.update(
-      isDrawing && history
-        ? {
-            tool,
-            canUndo,
-            canClear,
-            onTool: setTool,
-            onUndo: () => history.undo(),
-            onClear: () => history.clear(),
-          }
-        : null,
-    )
-  }, [palette, history, isDrawing, tool, canUndo, canClear])
+    if (!history) return
+    palette?.update({
+      mode,
+      isFolded,
+      tool,
+      pen,
+      canUndo,
+      canRedo,
+      canClear,
+      measureTool,
+      canClearMeasure,
+      onMeasure,
+      onMeasureTool: setMeasureTool,
+      onShapes,
+      onTool: setTool,
+      onPen: setPen,
+      onUndo: () => history.undo(),
+      onRedo: () => history.redo(),
+      onHide: () => setIsFolded(true),
+      onClear: () => history.clear(mode === 'measure'),
+    })
+  }, [
+    palette,
+    history,
+    mode,
+    isFolded,
+    tool,
+    pen,
+    canUndo,
+    canRedo,
+    canClear,
+    measureTool,
+    canClearMeasure,
+    onMeasure,
+    onShapes,
+  ])
 
-  // Escape leaves the shapes, as on a scan.
+  // Escape leaves Measure or Shapes, as on a scan.
   useEffect(() => {
-    if (!isDrawing) return
+    if (!mode) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setIsDrawing(false)
+      if (event.key !== 'Escape') return
+      setMode(null)
+      setIsFolded(false)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isDrawing])
+  }, [mode])
 
   return (
     <section className="nv-slide-stage" aria-label="Microscopy slide">
       <div className="nv-slide-host" ref={hostRef} />
-      {isDrawing && history ? (
-        // The canvas palette as hidden DOM, for VoiceOver and keyboards.
+      {history ? (
+        // The canvas controls as hidden DOM, for VoiceOver and keyboards.
         <div
-          aria-label="Shape tools"
+          aria-label="Slide tools"
           className="nv-visually-hidden"
           role="toolbar"
         >
-          {SLIDE_SHAPE_TOOLS.map(({ id, label }) => (
-            <button
-              aria-pressed={id === tool}
-              key={id}
-              onClick={() => setTool(id)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
           <button
-            disabled={!canUndo}
-            onClick={() => history.undo()}
+            aria-pressed={mode === 'measure'}
+            onClick={onMeasure}
             type="button"
           >
-            Undo
+            Measure
           </button>
+          {mode === 'measure' ? (
+            <>
+              {SLIDE_MEASURE_TOOLS.map(({ id, label }) => (
+                <button
+                  aria-pressed={id === measureTool}
+                  key={id}
+                  onClick={() => setMeasureTool(id)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                disabled={!canClearMeasure}
+                onClick={() => history.clear(true)}
+                type="button"
+              >
+                Clear ruler
+              </button>
+            </>
+          ) : null}
           <button
-            disabled={!canClear}
-            onClick={() => history.clear()}
+            aria-pressed={mode === 'shapes'}
+            onClick={onShapes}
             type="button"
           >
-            Clear
+            Shapes
           </button>
+          {mode === 'shapes' ? (
+            <>
+              {SLIDE_SHAPE_TOOLS.map(({ id, label }) => (
+                <button
+                  aria-pressed={id === tool}
+                  key={id}
+                  onClick={() => setTool(id)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+              {DRAW_COLORS.map(({ value, name }) => (
+                <button
+                  aria-pressed={value === pen}
+                  key={value}
+                  onClick={() => setPen(value)}
+                  type="button"
+                >
+                  {name}
+                </button>
+              ))}
+              <button
+                disabled={!canUndo}
+                onClick={() => history.undo()}
+                type="button"
+              >
+                Undo
+              </button>
+              <button
+                disabled={!canRedo}
+                onClick={() => history.redo()}
+                type="button"
+              >
+                Redo
+              </button>
+              <button
+                disabled={!canClear}
+                onClick={() => history.clear(false)}
+                type="button"
+              >
+                Clear shapes
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
       <div className="nv-slide-bar">
@@ -226,17 +347,6 @@ export function SlideStage({
           ) : null}
           {error ?? attributionText(attribution) ?? slideName(url)}
         </span>
-        <button
-          aria-label="Shapes"
-          aria-pressed={isDrawing}
-          className="nv-slide-button"
-          disabled={!history}
-          onClick={() => setIsDrawing((on) => !on)}
-          title="Draw shapes"
-          type="button"
-        >
-          <Shapes aria-hidden="true" size={16} />
-        </button>
         <button
           aria-label="Close slide"
           className="nv-slide-button"

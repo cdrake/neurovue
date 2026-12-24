@@ -61,7 +61,7 @@ const ACTIVE: RGBA = [0.145, 0.129, 0.071, 0.96]
 const AMBER: RGBA = [0.843, 0.651, 0.259, 1]
 const AMBER_LINE: RGBA = [0.843, 0.651, 0.259, 0.32]
 const MUTED: RGBA = [0.651, 0.631, 0.561, 1]
-const INK: RGBA = [0.941, 0.933, 0.886, 1]
+export const INK: RGBA = [0.941, 0.933, 0.886, 1]
 const DIM: RGBA = [0.651, 0.631, 0.561, 0.4]
 
 // A finger needs Apple's 44 pt minimum target; a mouse keeps the compact
@@ -69,9 +69,9 @@ const DIM: RGBA = [0.651, 0.631, 0.561, 0.4]
 export const COARSE_POINTER =
   typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 // Every control is one row high.
-const CONTROL_HEIGHT = COARSE_POINTER ? 44 : 28
+export const CONTROL_HEIGHT = COARSE_POINTER ? 44 : 28
 
-const BUTTON_STYLE: Partial<ButtonStyle> = {
+export const BUTTON_STYLE: Partial<ButtonStyle> = {
   fill: PANEL,
   hoverFill: HOVER,
   pressedFill: PRESSED,
@@ -86,13 +86,13 @@ const BUTTON_STYLE: Partial<ButtonStyle> = {
   paddingY: 0,
 }
 // A tool that is on (Measure, Draw, Erase), as the HTML `is-active` was.
-const BUTTON_ON: Partial<ButtonStyle> = {
+export const BUTTON_ON: Partial<ButtonStyle> = {
   fill: ACTIVE,
   hoverFill: ACTIVE,
   border: AMBER,
   textColor: AMBER,
 }
-const SEGMENTED_STYLE: Partial<SegmentedStyle> = {
+export const SEGMENTED_STYLE: Partial<SegmentedStyle> = {
   height: CONTROL_HEIGHT,
   paddingX: 8,
   inset: 2,
@@ -123,6 +123,22 @@ const SLIDER_STYLE: Partial<SliderStyle> = {
   textOutlineWidth: 1.5,
   focusRing: AMBER,
 }
+
+// NiiVue's drawing palette (its `_draw` colormap): a pen's label value is
+// its color, on the iPad and on the Mac the drawing goes back to.
+export const DRAW_COLORS = [
+  { value: 1, name: 'Red', css: '#ff0000' },
+  { value: 2, name: 'Green', css: '#00ff00' },
+  { value: 3, name: 'Blue', css: '#0000ff' },
+  { value: 4, name: 'Yellow', css: '#ffff00' },
+  { value: 5, name: 'Cyan', css: '#00ffff' },
+  { value: 6, name: 'Magenta', css: '#ff00ff' },
+  { value: 7, name: 'White', css: '#ffffff' },
+] as const
+
+/** A pen value's colour; red for one this build doesn't have. */
+export const penColor = (pen: unknown): (typeof DRAW_COLORS)[number] =>
+  DRAW_COLORS.find(({ value }) => value === pen) ?? DRAW_COLORS[0]
 
 export const PALETTE_STYLE: Partial<ToolPaletteStyle> = {
   // Tighter than uikit's 6/10 so five draw tools stay on one row on a
@@ -1176,7 +1192,7 @@ function flow(
   return { x, y: at.y }
 }
 
-function hexColor(css: string): RGBA {
+export function hexColor(css: string): RGBA {
   const value = Number.parseInt(css.slice(1), 16)
   return [
     ((value >> 16) & 255) / 255,
