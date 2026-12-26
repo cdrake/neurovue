@@ -2163,6 +2163,8 @@ export function App(): JSX.Element {
             ? desktopZoom
             : Math.min(Math.max(zoom, MIN_DESKTOP_ZOOM), MAX_DESKTOP_ZOOM)
         showDatasetPane()
+        // Not remembered: the person's own choice returns next launch.
+        setDatasetView('grid')
         setDesktopZoom(next)
         if (volume !== undefined) {
           // Center the tile once the pane and the new zoom have laid out.
@@ -3813,7 +3815,7 @@ export function App(): JSX.Element {
                 </button>
               </div>
 
-              {isExpress ? null : (
+              {isExpress || datasetView === 'table' ? null : (
                 <fieldset
                   className="nv-inspector-tools"
                   aria-label="Dataset grid zoom"

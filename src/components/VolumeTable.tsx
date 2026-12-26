@@ -39,7 +39,6 @@ export function VolumeTable({
         // The name button has no handler of its own: its click bubbles to the row.
         <tr
           className={item.id === selectedId ? 'is-selected' : undefined}
-          data-volume-id={item.id}
           key={item.id}
           onClick={() => onSelectRef.current(item)}
         >
