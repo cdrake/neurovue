@@ -18,9 +18,16 @@ problem. Don't attach identifiable patient data.
 
 ## Common questions
 
-- **Which files open?** NIfTI (`.nii`, `.nii.gz`), NeuroVue bundles
-  (`.nvb`), NiiVue documents (`.nvd`) and common mesh formats.
-  On a computer, drop or paste MGZ, NRRD or AFNI files to convert them.
+- **Which files open?** NIfTI, FreeSurfer, NRRD, AFNI, MetaImage, MRtrix,
+  DSI Studio, BrainVoyager, ECAT7, NumPy and TIFF volumes, pictures, surfaces
+  and their layers (curvature, thickness, annotations, labels), tracts, NeuroVue bundles (`.nvb`) and NiiVue documents (`.nvd`). The full
+  list is in the app: Welcome → Every file type NeuroVue opens, or press `?`.
+  DICOM opens too: choose the folder that holds it, and dcm2niix converts each
+  series to NIfTI on your computer. iPhone and iPad have no folder picker, so
+  there only a single DICOM file opens (all of an enhanced DICOM, one slice
+  otherwise).
+  FreeSurfer segmentations (`aseg.mgz`, `aparc+aseg.mgz`) show in FreeSurfer's
+  colors, and the crosshair readout names the region.
   Microscopy slides (OME-Zarr or Deep Zoom `.dzi`) open from a URL on the
   Welcome screen.
 - **Where are the controls listed?** Press `?`, or the keyboard button in the

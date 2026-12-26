@@ -187,19 +187,26 @@ import {
   savePastedFile,
 } from './domain/droppedFiles'
 import { fileKey, type KeptWork } from './domain/keptWork'
-import { type ResolvedWindow, thresholdMax } from './domain/layerWindow'
+import {
+  type ResolvedWindow,
+  resolveColormap,
+  thresholdMax,
+} from './domain/layerWindow'
 import {
   currentLayoutTier,
   type LayoutTier,
   panelsForTierChange,
 } from './domain/layoutTier'
 import {
+  addSurfaceFiles,
+  isTract,
   type MeshLayer,
   meshColorFromHex,
   meshColorHex,
-  openMeshFiles,
+  pickSurfaceFiles,
   readBundleMeshes,
-  readMeshLayer,
+  type SurfaceLayer,
+  type SurfaceLayerAuto,
 } from './domain/meshes'
 import {
   createNeuroflowClient,
@@ -281,6 +288,8 @@ const COMMON_COLORMAPS = [
   { value: 'red', label: 'Red' },
 ]
 type ColormapOption = { value: string; label: string }
+// A label table, so NiiVue leaves it out of the continuous maps.
+const FREESURFER_COLORMAP = { value: 'Freesurfer', label: 'FreeSurfer labels' }
 
 function colormapOptions(builtin: readonly string[]): ColormapOption[] {
   const common = new Set(COMMON_COLORMAPS.map((option) => option.value))
@@ -294,17 +303,6 @@ function colormapOptions(builtin: readonly string[]): ColormapOption[] {
   ]
 }
 
-// A colormap selection of 'warm_cool' is the NiiVue idiom for signed/stat data:
-// a warm map for positive intensities paired with a cool map for negatives, so
-// the rendering diverges around zero. Everything else is a single sequential map.
-function resolveColormap(name: string): {
-  colormap: string
-  colormapNegative?: string
-} {
-  if (name === 'warm_cool')
-    return { colormap: 'warm', colormapNegative: 'cool' }
-  return { colormap: name }
-}
 // Prefer WebGPU when the platform exposes it, falling back to WebGL2 otherwise.
 function preferredBackend(): Backend {
   if (typeof navigator === 'undefined') return 'webgl2'
@@ -718,6 +716,11 @@ export function App(): JSX.Element {
   // Surface meshes, in draw order. They outlive dataset switches and keep the
   // workspace open on their own, as Surfice shows a mesh with no volume.
   const [meshes, setMeshes] = useState<MeshLayer[]>([])
+  const meshesRef = useRef(meshes)
+  meshesRef.current = meshes
+  const [surfaceAutos, setSurfaceAutos] = useState<
+    Record<string, SurfaceLayerAuto>
+  >({})
   const [isOpeningMesh, setIsOpeningMesh] = useState(false)
   const isBusyOpening = isOpeningDataset || isImportingBundle
   useEffect(() => {
@@ -729,6 +732,8 @@ export function App(): JSX.Element {
   const [isNiimathAvailable, setIsNiimathAvailable] = useState(false)
   const [isAirdropAvailable, setIsAirdropAvailable] = useState(false)
   const [isFileDialogsAvailable, setIsFileDialogsAvailable] = useState(false)
+  // The web version browses the server's folders but has no export dialog.
+  const canOpenFolder = isFileDialogsAvailable || !isTauri()
   const [isSharingBundle, setIsSharingBundle] = useState(false)
   // iPad only: Macs can send here once the person turns it on (#88).
   const [canTurnOnReceiving, setCanTurnOnReceiving] = useState(false)
@@ -1198,18 +1203,23 @@ export function App(): JSX.Element {
     return reveal
   }
 
-  async function loadMeshes(): Promise<void> {
+  /** Picks surfaces, tracts or surface layers; with `target`, layers for it. */
+  async function loadMeshes(target?: MeshLayer): Promise<void> {
     if (isOpeningMesh) return
 
     setIsOpeningMesh(true)
-    setStatus('Choosing surface meshes.')
+    setStatus(
+      target ? `Choosing a layer for ${target.name}.` : 'Choosing meshes.',
+    )
     try {
-      const added = await openMeshFiles(meshes.length)
-      if (!added) {
-        setStatus('Mesh load cancelled.')
+      const paths = await pickSurfaceFiles(
+        target ? `Add a layer to ${target.name}` : 'Open surface mesh',
+      )
+      if (!paths) {
+        setStatus(target ? 'Layer load cancelled.' : 'Mesh load cancelled.')
         return
       }
-      showMeshes(added)
+      await showSurfaceFiles(paths, target?.id)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), 'error')
     } finally {
@@ -1217,17 +1227,49 @@ export function App(): JSX.Element {
     }
   }
 
-  function showMeshes(added: MeshLayer[]): void {
+  /** Adds surfaces, and layers onto them; returns the names added. */
+  async function showSurfaceFiles(
+    paths: readonly string[],
+    targetId?: string,
+  ): Promise<string[]> {
+    const next = await addSurfaceFiles(() => meshesRef.current, paths, targetId)
     // A mesh on its own is a 3D object; slices of nothing would be blank.
     if (items.length === 0) setViewMode('render')
-    setMeshes((current) => [...current, ...added])
+    setMeshes(next)
+    const names = paths.map((path) => path.split(/[\\/]/).pop() ?? path)
     setStatus(
-      added.length === 1
-        ? `Mesh ${added[0].name} added.`
-        : `${added.length} meshes added.`,
+      names.length === 1
+        ? `${names[0]} added.`
+        : `${names.length} files added.`,
       'success',
     )
+    return names
   }
+
+  const handleSurfaceLayers = useCallback(
+    (loaded: Record<string, SurfaceLayerAuto | Error>) => {
+      const failed = Object.entries(loaded).flatMap(([id, result]) =>
+        result instanceof Error ? [{ id, message: result.message }] : [],
+      )
+      setSurfaceAutos((current) => {
+        const next = { ...current }
+        for (const [id, result] of Object.entries(loaded))
+          if (!(result instanceof Error)) next[id] = result
+        return next
+      })
+      if (failed.length === 0) return
+      setMeshes((current) =>
+        current.map((mesh) => ({
+          ...mesh,
+          layers: mesh.layers?.filter(
+            (layer) => !failed.some(({ id }) => id === layer.id),
+          ),
+        })),
+      )
+      setStatus(failed.map(({ message }) => message).join(' '), 'error')
+    },
+    [setStatus],
+  )
 
   function updateMesh(id: string, patch: Partial<MeshLayer>): void {
     setMeshes((current) =>
@@ -2260,15 +2302,7 @@ export function App(): JSX.Element {
         await (removesBase ? untilViewerGone : untilNextViewer)(takeOff)
         return { removed: removed.map((layer) => layer.item.label) }
       },
-      addMeshes: async (paths) => {
-        const added = await Promise.all(
-          paths.map((path, index) =>
-            readMeshLayer(path, meshes.length + index),
-          ),
-        )
-        showMeshes(added)
-        return added.map((mesh) => mesh.name)
-      },
+      addMeshes: (paths) => showSurfaceFiles(paths),
       listPipelines: async () => (await pipelineAgent()).list(),
       runPipeline: async (request) => (await pipelineAgent()).run(request),
       pipelineStatus: () => {
@@ -2423,21 +2457,16 @@ export function App(): JSX.Element {
         })
       }
       if (here) await openRecentEntry(here)
-      if (plan.meshes.length > 0) {
-        showMeshes(
-          await Promise.all(
-            plan.meshes.map((path, index) =>
-              readMeshLayer(path, meshes.length + index),
-            ),
-          ),
-        )
-      }
+      if (plan.meshes.length > 0) await showSurfaceFiles(plan.meshes)
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), 'error')
     }
     if (plan.unknown.length > 0) {
       const names = plan.unknown.map((path) => path.split(/[\\/]/).pop())
-      setStatus(`NeuroVue can't open ${names.join(', ')}.`, 'error')
+      setStatus(
+        `NeuroVue can't open ${names.join(', ')}. The controls sheet (?) lists the file types it opens.`,
+        'error',
+      )
     }
   }
   const openDroppedRef = useRef(openDropped)
@@ -2633,7 +2662,7 @@ export function App(): JSX.Element {
       return loadedIds.has(id) ? id : undefined
     }
     const meshResources = bundle.manifest.resources.filter(
-      (resource) => resource.kind === 'mesh',
+      ({ kind }) => kind === 'mesh' || kind === 'mesh-layer',
     )
     // Each pane reads its drawing and meshes when first shown.
     const paneStep = (recorded: BundlePane): DeckStep => {
@@ -2666,6 +2695,23 @@ export function App(): JSX.Element {
                       ] as [number, number, number],
                       opacity: mesh.opacity ?? 1,
                       visible: mesh.visible !== false,
+                      layers: (mesh.layers ?? []).flatMap((layer) =>
+                        layer.url
+                          ? [
+                              {
+                                id: layer.url,
+                                opacity: layer.opacity ?? 1,
+                                visible: layer.visible !== false,
+                                colormap: layer.colormap,
+                                window:
+                                  layer.calMin !== undefined &&
+                                  layer.calMax !== undefined
+                                    ? { min: layer.calMin, max: layer.calMax }
+                                    : undefined,
+                              },
+                            ]
+                          : [],
+                      ),
                     },
                   ]
                 : [],
@@ -2819,13 +2865,17 @@ export function App(): JSX.Element {
 
   const warmStatus = warmProgressLabel(warmProgress)
   // The atlas layer's display name, used to bind the region readout to the named
-  // atlas (only atlas/label volumes carry per-voxel region labels).
+  // atlas (only atlas/label volumes carry per-voxel region labels). Without an
+  // atlas, a FreeSurfer segmentation on show names the region.
   const atlasName = useMemo(
     () =>
-      atlasId
-        ? (items.find((item) => item.id === atlasId)?.label ?? null)
-        : null,
-    [atlasId, items],
+      items.find((item) =>
+        atlasId
+          ? item.id === atlasId
+          : item.intentName === 'freesurfer' &&
+            (item.id === selected?.id || overlayIds.has(item.id)),
+      )?.label ?? null,
+    [atlasId, items, overlayIds, selected?.id],
   )
   const locationStatus = useMemo(
     () => locationStatusLabel(locationReadout, atlasName),
@@ -2956,9 +3006,9 @@ export function App(): JSX.Element {
                   role="menuitem"
                 >
                   <FileJson size={14} />
-                  <span className="nv-recent-item-name">Open NIfTI file…</span>
+                  <span className="nv-recent-item-name">Open volume…</span>
                 </button>
-                {isFileDialogsAvailable && (
+                {canOpenFolder && (
                   <button
                     className="nv-recent-item nv-recent-open nv-desktop-only"
                     disabled={isOpeningDataset}
@@ -3309,6 +3359,7 @@ export function App(): JSX.Element {
         </fieldset>
       </header>
       <ControlsHelp
+        filesFirst={showWelcome && !slideUrl}
         isSlide={slideUrl !== null}
         open={isControlsHelpOpen}
         onClose={() => setIsControlsHelpOpen(false)}
@@ -3341,7 +3392,7 @@ export function App(): JSX.Element {
           onOpenBundle={() => void handleImportBundle()}
           onOpenFile={() => void openLocalVolumeFile()}
           onOpenFolder={
-            isFileDialogsAvailable ? () => void openLocalDataset() : undefined
+            canOpenFolder ? () => void openLocalDataset() : undefined
           }
           onOpenMesh={() => void loadMeshes()}
           onOpenRecent={(path) => void openRecentEntry(path)}
@@ -3351,6 +3402,7 @@ export function App(): JSX.Element {
             setSlideUrl(url)
           }}
           onRemoveRecent={removeRecent}
+          onShowFileTypes={() => setIsControlsHelpOpen(true)}
           onShowNotices={() => setIsNoticesOpen(true)}
           onReopenLastChange={setReopenLast}
           onClearStoredData={
@@ -3729,6 +3781,7 @@ export function App(): JSX.Element {
                       onLayerExtents={handleLayerExtents}
                       onLocationChange={setLocationReadout}
                       onResolvedWindows={handleResolvedWindows}
+                      onSurfaceLayers={handleSurfaceLayers}
                       onViewModeChange={setViewMode}
                       onRenderStatus={setRenderStatus}
                       onViewer={handleViewer}
@@ -3868,9 +3921,11 @@ export function App(): JSX.Element {
                     />
 
                     <MeshPanel
+                      autos={surfaceAutos}
+                      colormapOptions={colormaps}
                       isOpening={isOpeningMesh}
                       meshes={meshes}
-                      onLoad={() => void loadMeshes()}
+                      onLoad={(target) => void loadMeshes(target)}
                       onRemove={removeMesh}
                       onUpdate={updateMesh}
                     />
@@ -3985,6 +4040,7 @@ export function App(): JSX.Element {
                     )}
                     <CrosshairPanel
                       location={locationReadout}
+                      atlasName={atlasName}
                       onGoTo={goToCoordinate}
                     />
                     {isExpress ? null : (
@@ -4527,7 +4583,11 @@ function LayerPanel({
               ariaLabel={`Colormap for ${item.label}`}
               itemId={item.id}
               value={rawColormap}
-              options={colormaps}
+              options={
+                item.intentName === 'freesurfer'
+                  ? [FREESURFER_COLORMAP, ...colormaps]
+                  : colormaps
+              }
               onChange={onLayerColormapChange}
             />
             {role === 'overlay' ? (
@@ -4544,7 +4604,7 @@ function LayerPanel({
                 onChange={(value) => onLayerOpacityChange(item.id, value)}
               />
             ) : null}
-            {!isBaseAtlas ? (
+            {!isBaseAtlas && rawColormap !== FREESURFER_COLORMAP.value ? (
               <WindowControl
                 itemId={item.id}
                 label={item.label}
@@ -4743,19 +4803,35 @@ function LayerPanel({
 // Surface meshes (.gii, .mz3, .obj, FreeSurfer, …): the Surfice side of the
 // viewer. Each row toggles, recolors, fades or removes one mesh.
 function MeshPanel({
+  autos,
+  colormapOptions,
   isOpening,
   meshes,
   onLoad,
   onRemove,
   onUpdate,
 }: {
+  autos: Record<string, SurfaceLayerAuto>
+  colormapOptions: ColormapOption[]
   isOpening: boolean
   meshes: MeshLayer[]
-  onLoad: () => void
+  /** With a mesh, picks layers for it. */
+  onLoad: (target?: MeshLayer) => void
   onRemove: (id: string) => void
   onUpdate: (id: string, patch: Partial<MeshLayer>) => void
 }): JSX.Element {
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const toggle = (id: string) => setExpandedId(expandedId === id ? null : id)
+  const updateLayer = (
+    { id, layers }: MeshLayer,
+    layerId: string,
+    patch: Partial<SurfaceLayer>,
+  ) =>
+    onUpdate(id, {
+      layers: layers?.map((layer) =>
+        layer.id === layerId ? { ...layer, ...patch } : layer,
+      ),
+    })
   return (
     <section className="nv-control-section nv-layer-panel">
       <div className="nv-panel-heading">
@@ -4771,46 +4847,75 @@ function MeshPanel({
           {meshes.map((mesh) => {
             const hex = meshColorHex(mesh.color)
             return (
-              <LayerRow
-                accent={hex}
-                expanded={expandedId === mesh.id}
-                hidden={!mesh.visible}
-                key={mesh.id}
-                label={mesh.name}
-                meta=""
-                removable
-                kind="mesh"
-                onHiddenChange={(hidden) =>
-                  onUpdate(mesh.id, { visible: !hidden })
-                }
-                onRemove={() => onRemove(mesh.id)}
-                onToggleExpand={() =>
-                  setExpandedId(expandedId === mesh.id ? null : mesh.id)
-                }
-              >
-                <label className="nv-slider nv-mesh-color">
-                  <span>Color</span>
-                  <input
-                    aria-label={`Color for ${mesh.name}`}
-                    type="color"
-                    value={hex}
-                    onChange={(event) =>
+              <Fragment key={mesh.id}>
+                <LayerRow
+                  accent={hex}
+                  expanded={expandedId === mesh.id}
+                  hidden={!mesh.visible}
+                  label={mesh.name}
+                  meta=""
+                  removable
+                  kind="mesh"
+                  onHiddenChange={(hidden) =>
+                    onUpdate(mesh.id, { visible: !hidden })
+                  }
+                  onRemove={() => onRemove(mesh.id)}
+                  onToggleExpand={() => toggle(mesh.id)}
+                >
+                  <label className="nv-slider nv-mesh-color">
+                    <span>Color</span>
+                    <input
+                      aria-label={`Color for ${mesh.name}`}
+                      type="color"
+                      value={hex}
+                      onChange={(event) =>
+                        onUpdate(mesh.id, {
+                          color: meshColorFromHex(event.target.value),
+                        })
+                      }
+                    />
+                    <code>{hex}</code>
+                  </label>
+                  <Slider
+                    label="Opacity"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={mesh.opacity}
+                    onChange={(opacity) => onUpdate(mesh.id, { opacity })}
+                  />
+                  {isTract(mesh) ? null : (
+                    <button
+                      className="nv-layer-load-button"
+                      disabled={isOpening}
+                      onClick={() => onLoad(mesh)}
+                      title="Curvature, thickness, annotation, label or statistics for this surface"
+                      type="button"
+                    >
+                      <Layers size={14} />
+                      <span>Add layer</span>
+                    </button>
+                  )}
+                </LayerRow>
+                {mesh.layers?.map((layer) => (
+                  <SurfaceLayerRow
+                    auto={autos[layer.id]}
+                    colormapOptions={colormapOptions}
+                    expanded={expandedId === layer.id}
+                    key={layer.id}
+                    layer={layer}
+                    onRemove={() =>
                       onUpdate(mesh.id, {
-                        color: meshColorFromHex(event.target.value),
+                        layers: mesh.layers?.filter(
+                          ({ id }) => id !== layer.id,
+                        ),
                       })
                     }
+                    onToggleExpand={() => toggle(layer.id)}
+                    onUpdate={(patch) => updateLayer(mesh, layer.id, patch)}
                   />
-                  <code>{hex}</code>
-                </label>
-                <Slider
-                  label="Opacity"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={mesh.opacity}
-                  onChange={(opacity) => onUpdate(mesh.id, { opacity })}
-                />
-              </LayerRow>
+                ))}
+              </Fragment>
             )
           })}
         </div>
@@ -4819,13 +4924,75 @@ function MeshPanel({
       <button
         className="nv-layer-load-button"
         disabled={isOpening}
-        onClick={onLoad}
+        onClick={() => onLoad()}
         type="button"
       >
         <FolderOpen size={14} />
         <span>{isOpening ? 'Loading mesh' : 'Load mesh'}</span>
       </button>
     </section>
+  )
+}
+
+function SurfaceLayerRow({
+  auto,
+  colormapOptions,
+  expanded,
+  layer,
+  onRemove,
+  onToggleExpand,
+  onUpdate,
+}: {
+  /** Unset until the viewer has loaded the layer. */
+  auto: SurfaceLayerAuto | undefined
+  colormapOptions: ColormapOption[]
+  expanded: boolean
+  layer: SurfaceLayer
+  onRemove: () => void
+  onToggleExpand: () => void
+  onUpdate: (patch: Partial<SurfaceLayer>) => void
+}): JSX.Element {
+  return (
+    <LayerRow
+      expanded={expanded}
+      hidden={!layer.visible}
+      kind="surface-layer"
+      label={layer.name}
+      meta=""
+      removable
+      onHiddenChange={(hidden) => onUpdate({ visible: !hidden })}
+      onRemove={onRemove}
+      onToggleExpand={onToggleExpand}
+    >
+      {auto && auto.style !== 'label' ? (
+        <>
+          <LayerColormapSelect
+            ariaLabel={`Colormap for ${layer.name}`}
+            itemId={layer.id}
+            options={colormapOptions}
+            value={layer.colormap ?? auto.colormap}
+            onChange={(_, colormap) => onUpdate({ colormap })}
+          />
+          <WindowControl
+            itemId={layer.id}
+            label={layer.name}
+            resolved={auto}
+            variant={auto.style === 'threshold' ? 'threshold' : 'window'}
+            window={layer.window}
+            onChange={(_, min, max) => onUpdate({ window: { min, max } })}
+            onReset={() => onUpdate({ window: undefined })}
+          />
+        </>
+      ) : null}
+      <Slider
+        label="Opacity"
+        min={0}
+        max={1}
+        step={0.05}
+        value={layer.opacity}
+        onChange={(opacity) => onUpdate({ opacity })}
+      />
+    </LayerRow>
   )
 }
 
@@ -4846,7 +5013,7 @@ function LayerRow({
   accent,
   children,
 }: {
-  kind: 'base' | 'overlay' | 'atlas' | 'mesh'
+  kind: 'base' | 'overlay' | 'atlas' | 'mesh' | 'surface-layer'
   label: string
   meta: string
   warning?: string | null
@@ -4865,6 +5032,7 @@ function LayerRow({
     overlay: 'Overlay',
     atlas: 'Atlas',
     mesh: 'Mesh',
+    'surface-layer': 'Layer',
   }[kind]
   return (
     <div
@@ -5148,9 +5316,11 @@ function SelectionPanel({
 // +Z=Superior).
 function CrosshairPanel({
   location,
+  atlasName,
   onGoTo,
 }: {
   location: NiiVueLocation | null
+  atlasName: string | null
   onGoTo: (x: number, y: number, z: number) => void
 }): JSX.Element {
   const mm = location?.mm
@@ -5158,6 +5328,8 @@ function CrosshairPanel({
     ? mm
     : null
   const hasLocation = validMm !== null
+  // A phone cuts the status line off before the region's name.
+  const region = location ? locationRegion(location, atlasName) : null
   const anatomical = validMm ? formatAnatomicalCoordinates(validMm) : null
   const rasTriplet = validMm
     ? validMm
@@ -5231,6 +5403,12 @@ function CrosshairPanel({
       <div className="nv-crosshair-readout">
         <span className={hasLocation ? '' : 'is-empty'}>
           {anatomical ?? 'Click or page to place the crosshair'}
+          {region ? (
+            <>
+              <br />
+              {region.region}
+            </>
+          ) : null}
         </span>
         <button
           type="button"
@@ -5861,7 +6039,7 @@ function slicePositionLabel(
   const value = location.mm[axis.index]
   if (!Number.isFinite(value)) return null
   const letter = value >= 0 ? axis.positive : axis.negative
-  return `${letter} ${formatCoordinate(Math.abs(value))} mm`
+  return `${letter} ${formatCoordinate(Math.abs(value))} ${location.unit}`
 }
 
 function locationStatusLabel(
@@ -5873,7 +6051,7 @@ function locationStatusLabel(
   const vox = location.vox.map(formatVoxelIndex).join(', ')
   const region = locationRegion(location, atlasName)
   const intensity = locationIntensity(location)
-  const parts = [`${mm} mm`, `IJK ${vox}`]
+  const parts = [`${mm} ${location.unit}`, `IJK ${vox}`]
   if (intensity) parts.push(`Val ${intensity}`)
   if (region) parts.push(`${region.atlas}: ${region.region}`)
   return parts.join(' / ')
@@ -5945,9 +6123,7 @@ function volumeBaseName(name: string): string {
 function isRegionLabel(label: string | undefined): boolean {
   if (!label) return false
   const normalized = label.trim().toLowerCase()
-  return (
-    normalized.length > 0 && normalized !== 'air' && normalized !== 'background'
-  )
+  return !['', 'air', 'background', 'unknown'].includes(normalized)
 }
 
 function formatCoordinate(value: number): string {
@@ -6073,7 +6249,10 @@ function layerColormapForItem(
   layerSettings: Record<string, LayerSettings>,
   fallback: string,
 ): string {
-  return layerSettings[item.id]?.colormap ?? fallback
+  return (
+    layerSettings[item.id]?.colormap ??
+    (item.intentName === 'freesurfer' ? FREESURFER_COLORMAP.value : fallback)
+  )
 }
 
 function overlayColormapForIndex(index: number): string {

@@ -617,27 +617,6 @@ async fn share_view_via_airdrop(
     })
 }
 
-/// Keep a share bundle's directory name to a safe single path segment.
-fn sanitize_share_name(name: &str) -> String {
-    let cleaned: String = name
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches('-');
-    if trimmed.is_empty() {
-        "neurovue-bundle".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 /// Writes to a path the person picked in the save dialog (SVG, mask exports).
 #[tauri::command]
 async fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
@@ -680,15 +659,7 @@ fn split_file_body<'a>(
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
         return Err("write_file: expected the file's bytes".to_string());
     };
-    let (length, rest) = body
-        .split_first_chunk::<4>()
-        .ok_or("write_file: empty body")?;
-    let length = u32::from_le_bytes(*length) as usize;
-    let path = rest
-        .get(..length)
-        .and_then(|path| std::str::from_utf8(path).ok())
-        .ok_or("write_file: bad path")?;
-    Ok((path, &rest[length..]))
+    split_named_bytes(body)
 }
 
 #[tauri::command]
@@ -749,13 +720,24 @@ async fn read_volume_file(path: String) -> Result<tauri::ipc::Response, String> 
     tauri::async_runtime::spawn_blocking(move || {
         let path = normalize_local_path(&path);
         with_recent_access(Path::new(&path), |path| {
-            std::fs::read(path)
-                .map(tauri::ipc::Response::new)
-                .map_err(|error| format!("Couldn't read {}: {error}", path.display()))
+            read_volume_bytes(path).map(tauri::ipc::Response::new)
         })
     })
     .await
     .map_err(|error| format!("read_volume_file: join error: {error}"))?
+}
+
+/// The DICOM files in a folder, for dcm2niix on the page to convert.
+#[tauri::command]
+async fn read_dicom_files(path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = normalize_local_path(&path);
+        with_recent_access(Path::new(&path), |path| {
+            read_dicom_bytes(path).map(tauri::ipc::Response::new)
+        })
+    })
+    .await
+    .map_err(|error| format!("read_dicom_files: join error: {error}"))?
 }
 
 /// Saves a volume NiiVue converted to NIfTI in the cache (cleared with it) and
@@ -764,23 +746,7 @@ async fn read_volume_file(path: String) -> Result<tauri::ipc::Response, String> 
 #[tauri::command]
 async fn write_converted_volume(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let (name, bytes) = split_file_body(&request)?;
-    let path = converted_volume_path(name).ok_or("write_converted_volume: bad name")?;
-    std::fs::create_dir_all(path.parent().unwrap_or(&path))
-        .map_err(|error| format!("write_converted_volume: {error}"))?;
-    std::fs::write(&path, bytes).map_err(|error| format!("write_converted_volume: {error}"))?;
-    Ok(path.display().to_string())
-}
-
-fn converted_volume_path(name: &str) -> Option<std::path::PathBuf> {
-    let name = Path::new(name);
-    let folder = format!("{:016x}", volumetric_server::stable_path_hash(name.parent()?));
-    let file = sanitize_share_name(name.file_name()?.to_str()?);
-    Some(
-        volumetric_server::cache_root()
-            .join("converted")
-            .join(folder)
-            .join(file),
-    )
+    save_converted_volume(name, bytes)
 }
 
 #[cfg(desktop)]
@@ -1257,6 +1223,7 @@ pub fn run() {
             add_overlay_volume_path,
             read_mesh_file,
             read_volume_file,
+            read_dicom_files,
             write_converted_volume,
             clipboard::read_clipboard_files,
             read_mask_file,
@@ -1332,6 +1299,7 @@ pub fn run() {
         add_overlay_volume_path,
         read_mesh_file,
         read_volume_file,
+        read_dicom_files,
         write_converted_volume,
         read_mask_file,
         read_svg_file,
@@ -1395,7 +1363,32 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::converted_volume_path;
+    use crate::dataset::{converted_volume_path, read_dicom_bytes};
+
+    #[test]
+    fn dicom_is_found_by_magic_in_subfolders_and_replaces_its_old_copy() {
+        let root = std::env::temp_dir().join(format!("nv-dicom-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("T1")).unwrap();
+        std::fs::write(root.join("notes.txt"), "not DICOM").unwrap();
+        assert!(read_dicom_bytes(&root).unwrap().is_empty());
+
+        let mut dicom = vec![0u8; 128];
+        dicom.extend(b"DICM");
+        std::fs::write(root.join("T1/IM0001"), &dicom).unwrap();
+        let old = converted_volume_path(&root.join("9_old.nii").to_string_lossy()).unwrap();
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "old").unwrap();
+
+        let mut expected = 9u32.to_le_bytes().to_vec();
+        expected.extend(b"T1/IM0001");
+        expected.extend(132u64.to_le_bytes());
+        expected.extend(&dicom);
+        assert_eq!(read_dicom_bytes(&root).unwrap(), expected);
+        assert!(!old.exists());
+
+        std::fs::remove_dir_all(old.parent().unwrap().parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn same_named_sources_convert_into_their_own_folders() {

@@ -39,6 +39,7 @@ export function WelcomeScreen({
   onReopenLastChange,
   onReceive,
   onClearStoredData,
+  onShowFileTypes,
   onShowNotices,
 }: {
   busy: boolean
@@ -62,6 +63,7 @@ export function WelcomeScreen({
   onReceive?: () => void
   /** Absent where NeuroVue keeps no files of its own (the web build). */
   onClearStoredData?: () => void
+  onShowFileTypes: () => void
   onShowNotices: () => void
 }): JSX.Element {
   if (openingLabel !== null) {
@@ -80,7 +82,7 @@ export function WelcomeScreen({
       <div className="nv-welcome-inner">
         <header className="nv-welcome-header">
           <h2 id="nv-welcome-title">Welcome to NeuroVue</h2>
-          <p>Open a NIfTI volume or a BIDS dataset to start.</p>
+          <p>Open a volume, a surface or a BIDS dataset to start.</p>
           <p className="nv-welcome-disclaimer" role="note">
             For research use only. Not for clinical diagnosis.
           </p>
@@ -94,7 +96,7 @@ export function WelcomeScreen({
                 <WelcomeAction
                   className="nv-desktop-only"
                   disabled={busy}
-                  hint="A folder of NIfTI volumes, such as a BIDS dataset"
+                  hint="A folder of NIfTI or DICOM files, such as a BIDS dataset"
                   icon={<FolderOpen aria-hidden="true" size={16} />}
                   label="Open folder…"
                   onClick={onOpenFolder}
@@ -102,14 +104,14 @@ export function WelcomeScreen({
               )}
               <WelcomeAction
                 disabled={busy}
-                hint="A single .nii or .nii.gz volume"
+                hint="NIfTI, FreeSurfer, NRRD, AFNI, MRtrix, TIFF…"
                 icon={<FileJson aria-hidden="true" size={16} />}
-                label="Open NIfTI file…"
+                label="Open volume…"
                 onClick={onOpenFile}
               />
               <WelcomeAction
                 disabled={busy}
-                hint="A surface: GIfTI, MZ3, OBJ, STL, FreeSurfer…"
+                hint="Surfaces and tracts: GIfTI, FreeSurfer, OBJ, TRK, TCK…"
                 icon={<Shapes aria-hidden="true" size={16} />}
                 label="Open mesh…"
                 onClick={onOpenMesh}
@@ -140,6 +142,13 @@ export function WelcomeScreen({
                 />
               ) : null}
             </div>
+            <button
+              className="nv-welcome-clear"
+              onClick={onShowFileTypes}
+              type="button"
+            >
+              Every file type NeuroVue opens
+            </button>
             {/* Under Start, not the page: a long Recent list would push it off screen. */}
             <WelcomeTip />
           </section>

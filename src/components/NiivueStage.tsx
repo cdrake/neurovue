@@ -63,7 +63,14 @@ import { fileKey, type KeptWork, mergeKept } from '../domain/keptWork'
 import { type ResolvedWindow, showAllWindow } from '../domain/layerWindow'
 import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import { traceMaskSlice } from '../domain/maskTrace'
-import type { MeshLayer } from '../domain/meshes'
+import {
+  autoLayer,
+  layerDisplay,
+  layerSource,
+  type MeshLayer,
+  meshSource,
+  type SurfaceLayerAuto,
+} from '../domain/meshes'
 import {
   countPaintedSlices,
   markPaintedSlices,
@@ -248,6 +255,8 @@ interface NiivueStageProps {
   // item id), including auto-seeded defaults — so the UI can show the effective
   // threshold/range instead of a bare "auto".
   onResolvedWindows?: (windows: Record<string, ResolvedWindow>) => void
+  /** Each surface layer's automatic look by id, or why it couldn't load. */
+  onSurfaceLayers?: (loaded: Record<string, SurfaceLayerAuto | Error>) => void
   // Reports each loaded layer's world-space (mm) bounding box, keyed by item id,
   // so the UI can warn when an overlay doesn't share the base's space.
   onLayerExtents?: (
@@ -306,6 +315,7 @@ type ChunkVolumeGridFn = (
 ) => ChunkPlan
 
 export interface NiiVueLike {
+  isLegendVisible?: boolean
   canvas?: HTMLCanvasElement
   // Client (CSS) coordinates to canvas pixels, or null outside the canvas.
   clientToCanvas?(clientX: number, clientY: number): [number, number] | null
@@ -516,10 +526,24 @@ export interface NiiVueLike {
   }
   setClipPlanes?(planes: number[][]): void
   setClipPlane?(plane: number[]): void
-  meshes?: Array<{ url?: string }>
+  meshes?: Array<{
+    url?: string
+    positions?: Float32Array
+    layers?: Array<{ values: Float32Array; colormapLabel: unknown }>
+  }>
   addMesh?(mesh: NiiVueMeshOptions): Promise<unknown>
   removeAllMeshes?(): Promise<void>
   setMesh?(meshIndex: number, options: NiiVueMeshDisplay): Promise<void>
+  addMeshLayer?(
+    meshIndex: number,
+    options: { url: File; name: string; opacity: number },
+  ): Promise<unknown>
+  removeMeshLayer?(meshIndex: number, layerIndex: number): Promise<unknown>
+  setMeshLayerProperty?(
+    meshIndex: number,
+    layerIndex: number,
+    options: ReturnType<typeof layerDisplay>,
+  ): Promise<void>
   drawScene(): void
   resize?: () => void
   destroy?: () => void
@@ -809,6 +833,7 @@ export function NiivueStage({
   onClipPlaneCycle,
   onLocationChange,
   onResolvedWindows,
+  onSurfaceLayers,
   onLayerExtents,
   onViewModeChange,
   onRenderStatus,
@@ -848,7 +873,8 @@ export function NiivueStage({
   const unannouncedViewerRef = useRef<NiiVueLike | null>(null)
   // Mesh ids in NiiVue's mesh order, and the queue mesh updates run through so
   // a quick add-then-recolor can't interleave with the add.
-  const loadedMeshIdsRef = useRef<string[]>([])
+  const loadedMeshesRef = useRef<MeshLayer[]>([])
+  const surfaceAutosRef = useRef(new Map<string, SurfaceLayerAuto>())
   const meshSyncRef = useRef<Promise<void>>(Promise.resolve())
   // Whether the error overlay is a mesh's, so a later good sync can clear it
   // without hiding a volume error.
@@ -1298,7 +1324,7 @@ export function NiivueStage({
         nvRef.current = null
         loadedLayerIdsRef.current = []
         loadedLabelColormapsRef.current = {}
-        loadedMeshIdsRef.current = []
+        loadedMeshesRef.current = []
       }
       onLocationChange?.(null)
     }
@@ -2302,8 +2328,21 @@ export function NiivueStage({
     meshSyncRef.current = meshSyncRef.current.then(async () => {
       if (nvRef.current !== nv) return
       try {
-        const loaded = await syncMeshes(nv, meshes, loadedMeshIdsRef.current)
-        if (nvRef.current === nv) loadedMeshIdsRef.current = loaded
+        const added: Record<string, SurfaceLayerAuto | Error> = {}
+        const loaded = await syncMeshes(nv, meshes, loadedMeshesRef.current)
+        for (const [index, mesh] of meshes.entries()) {
+          loaded[index] = await syncLayers(
+            nv,
+            index,
+            mesh,
+            loaded[index],
+            surfaceAutosRef.current,
+            added,
+          )
+        }
+        if (nvRef.current !== nv) return
+        loadedMeshesRef.current = loaded
+        if (Object.keys(added).length > 0) onSurfaceLayers?.(added)
         if (hasMeshErrorRef.current) {
           hasMeshErrorRef.current = false
           setIsStatusError(false)
@@ -2313,13 +2352,13 @@ export function NiivueStage({
       } catch (error) {
         if (nvRef.current !== nv) return
         // A half-applied reload leaves NiiVue's order unknown; reload next time.
-        loadedMeshIdsRef.current = []
+        loadedMeshesRef.current = []
         hasMeshErrorRef.current = true
         setIsStatusError(true)
         setStatus(error instanceof Error ? error.message : String(error))
       }
     })
-  }, [meshes, loadedVersion])
+  }, [meshes, loadedVersion, onSurfaceLayers])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -2912,7 +2951,7 @@ export function NiivueStage({
             ? documentOf(
                 nv,
                 loadedLayerIdsRef.current,
-                loadedMeshIdsRef.current,
+                loadedMeshesRef.current.map((mesh) => mesh.id),
               )
             : null,
         controls: stageControlHint(stageControlsState),
@@ -3046,33 +3085,35 @@ function meshDisplay(mesh: MeshLayer): NiiVueMeshDisplay {
   }
 }
 
-// Bring NiiVue's meshes in line with `meshes` and return the loaded ids. Adding
-// or removing a mesh reloads them all in panel order, so `nv.meshes[i]` stays
-// `meshes[i]`; a color, opacity or visibility change updates in place.
+// Bring NiiVue's meshes in line with `meshes` and return them as loaded, their
+// layers still to sync. Adding or removing a mesh reloads them all in panel
+// order, so `nv.meshes[i]` stays `meshes[i]`; a color, opacity or visibility
+// change updates in place.
 async function syncMeshes(
   nv: NiiVueLike,
-  meshes: MeshLayer[],
-  loadedIds: string[],
-): Promise<string[]> {
-  const ids = meshes.map((mesh) => mesh.id)
+  meshes: readonly MeshLayer[],
+  loaded: readonly MeshLayer[],
+): Promise<MeshLayer[]> {
   const isSameList =
-    ids.length === loadedIds.length &&
-    ids.every((id, index) => id === loadedIds[index])
+    meshes.length === loaded.length &&
+    meshes.every((mesh, index) => mesh.id === loaded[index].id)
   if (isSameList) {
     await Promise.all(
       meshes.map((mesh, index) => nv.setMesh?.(index, meshDisplay(mesh))),
     )
-    return ids
+    return [...loaded]
   }
-  // Ask NiiVue rather than trust loadedIds: a failed reload leaves it unsure.
+  // Ask NiiVue rather than trust `loaded`: a failed reload leaves it unsure.
   if ((nv.meshes?.length ?? 0) > 0) await nv.removeAllMeshes?.()
-  for (const mesh of meshes) {
+  for (const [index, mesh] of meshes.entries()) {
     try {
       await nv.addMesh?.({
-        url: mesh.file,
+        url: meshSource(mesh),
         name: mesh.name,
         ...meshDisplay(mesh),
       })
+      // NiiVue drops `visible` when it loads a mesh, so hide it afterwards.
+      if (!mesh.visible) await nv.setMesh?.(index, meshDisplay(mesh))
     } catch (error) {
       throw new Error(
         `Couldn't display ${mesh.name}: ${
@@ -3081,7 +3122,76 @@ async function syncMeshes(
       )
     }
   }
-  return ids
+  return meshes.map((mesh) => ({ ...mesh, layers: [] }))
+}
+
+// Bring one mesh's layers in line and return the mesh as loaded. New layers go
+// in `added` with their automatic look; one that doesn't fit the surface is
+// left out and its error reported there.
+async function syncLayers(
+  nv: NiiVueLike,
+  meshIndex: number,
+  mesh: MeshLayer,
+  loaded: MeshLayer,
+  autos: Map<string, SurfaceLayerAuto>,
+  added: Record<string, SurfaceLayerAuto | Error>,
+): Promise<MeshLayer> {
+  const wanted = mesh.layers ?? []
+  const shown = [...(loaded.layers ?? [])]
+  for (let index = shown.length - 1; index >= 0; index--) {
+    if (wanted.some((layer) => layer.id === shown[index].id)) continue
+    await nv.removeMeshLayer?.(meshIndex, index)
+    autos.delete(shown[index].id)
+    shown.splice(index, 1)
+  }
+  for (const layer of wanted) {
+    let index = shown.findIndex((candidate) => candidate.id === layer.id)
+    if (shown[index] === layer) continue
+    if (index < 0) {
+      index = shown.length
+      try {
+        await nv.addMeshLayer?.(meshIndex, {
+          url: await layerSource(layer),
+          name: layer.name,
+          opacity: 0,
+        })
+        const target = nv.meshes?.[meshIndex]
+        const values = target?.layers?.[index]?.values
+        if (!values) throw new Error('it has no values')
+        const vertices = (target?.positions?.length ?? 0) / 3
+        // NiiVue only warns about a map made for another surface.
+        if (values.length < vertices || values.length % vertices !== 0) {
+          await nv.removeMeshLayer?.(meshIndex, index)
+          throw new Error(
+            `it has ${values.length} values and the surface has ${vertices} vertices`,
+          )
+        }
+        const auto = autoLayer(
+          layer.name,
+          values.subarray(0, vertices),
+          target?.layers?.[index].colormapLabel != null,
+        )
+        autos.set(layer.id, auto)
+        added[layer.id] = auto
+      } catch (error) {
+        added[layer.id] = new Error(
+          `Couldn't put ${layer.name} on ${mesh.name}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        )
+        continue
+      }
+    }
+    const auto = autos.get(layer.id)
+    if (auto)
+      await nv.setMeshLayerProperty?.(
+        meshIndex,
+        index,
+        layerDisplay(layer, auto),
+      )
+    shown[index] = layer
+  }
+  return { ...mesh, layers: shown }
 }
 
 export async function loadNiiVue(backend: Backend): Promise<LoadedNiiVue> {
@@ -3442,8 +3552,11 @@ async function loadRenderVolumeLods({
           colormapNegative: layer.colormapNegative ?? '',
           opacity: layer.opacity,
           isColorbarVisible: layerIndex === 0,
-          // The drawing's pens are not regions.
-          isLegendVisible: layer.item.derivation?.operation !== 'drawing',
+          // The drawing's pens are not regions, and a FreeSurfer segmentation
+          // has over 100: the readout names the one at the crosshair.
+          isLegendVisible:
+            layer.item.derivation?.operation !== 'drawing' &&
+            layer.item.intentName !== 'freesurfer',
           ...(layer.calMin !== undefined ? { calMin: layer.calMin } : {}),
           ...(layer.calMax !== undefined ? { calMax: layer.calMax } : {}),
         }
@@ -3782,6 +3895,9 @@ function resizeNiiVue(
   if (canvas) syncCanvasSize(canvas, stage)
   // Turning a phone moves the first control row.
   nv.layoutInset = [0, topClearance(), 0, 0]
+  // Beside open panels on a landscape phone, the legend would leave no room
+  // for the brain.
+  nv.isLegendVisible = (stage?.clientWidth ?? 0) >= 320
   nv.resize?.()
   nv.drawScene()
 }

@@ -13,10 +13,11 @@ import {
   manifestLoadedStatus,
   openDatasetByPath,
   openDatasetDirectory,
-  openVolumeFile,
+  pickVolumeFile,
   resolveServerInfo,
   resolveServerUrl,
 } from '../domain/desktop'
+import { asNifti, needsConversion } from '../domain/droppedFiles'
 
 const EMPTY_DESKTOP_ITEMS: DesktopItem[] = []
 
@@ -234,7 +235,9 @@ export function useDatasetManifest({
       setManifest(nextManifest)
       setSelectedId(nextManifest.items[0]?.id ?? null)
       setStatus(
-        manifestLoadedStatus(nextManifest, result.datasetRoot),
+        [manifestLoadedStatus(nextManifest, result.datasetRoot), result.note]
+          .filter(Boolean)
+          .join(' '),
         'success',
       )
       // A single volume is remembered as itself: its folder may hold others
@@ -273,14 +276,21 @@ export function useDatasetManifest({
 
     isOpeningDatasetRef.current = true
     setIsOpeningDataset(true)
-    setStatus('Choosing a NIfTI file.')
+    setStatus('Choosing a volume.')
     try {
-      const result = await openVolumeFile()
-      if (!result) {
+      const path = await pickVolumeFile()
+      if (!path) {
         setStatus('Open file cancelled.')
         return
       }
-      await applyDatasetOpenResult(result)
+      const isConverted = needsConversion(path)
+      if (isConverted) setStatus(`Converting ${path} to NIfTI.`)
+      // A single file opens as a single-volume dataset, the only kind the iOS
+      // picker can give. Recents keep the original, so a reopen converts again.
+      await applyDatasetOpenResult(
+        await openDatasetByPath(await asNifti(path)),
+        isConverted ? path : undefined,
+      )
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error), 'error')
     } finally {

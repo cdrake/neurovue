@@ -39,6 +39,8 @@ export default defineConfig(({ mode }) => ({
   }),
   clearScreen: false,
   cacheDir: `node_modules/.vite/${lockHash}`,
+  // Pre-bundling moves its module away from the worker and wasm beside it.
+  optimizeDeps: { exclude: ['@niivue/dcm2niix'] },
   server: {
     host: '127.0.0.1',
     port: 5174,

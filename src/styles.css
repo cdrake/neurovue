@@ -2852,6 +2852,9 @@ button {
 .nv-layer-row.is-atlas {
   border-left-color: var(--amber);
 }
+.nv-layer-row.is-surface-layer {
+  margin-left: 12px;
+}
 .nv-layer-row.is-expanded {
   border-color: rgba(115, 198, 155, 0.45);
 }

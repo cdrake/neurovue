@@ -112,23 +112,174 @@ pub fn add_overlay(
 pub const MESH_EXTENSIONS: &[&str] = &[
     "asc", "byu", "dfs", "geo", "gii", "ico", "mz3", "nv", "obj", "off", "ply", "srf", "stl",
     "vtk", "wrl", "x3d", "cbor", "white", "pial", "inflated", "sphere", "orig", "smoothwm",
-    "qsphere", "trk", "tck", "trx",
+    "qsphere", "trk", "tck", "trx", "tt", "tract", "jcon",
 ];
+
+/// Per-vertex files NiiVue draws on a surface (its `mesh/layers/readers`, and
+/// volumes sampled at the vertices).
+const SURFACE_LAYER_EXTENSIONS: &[&str] = &[
+    "annot",
+    "label",
+    "curv",
+    "crv",
+    "sulc",
+    "thickness",
+    "area",
+    "smp",
+    "stc",
+    "mgh",
+    "mgz",
+    "nii",
+];
+
+/// FreeSurfer surfaces and per-vertex maps carry any suffix (`lh.sphere.reg`,
+/// `lh.white.H`); their first bytes tell.
+fn is_freesurfer_surface(path: &Path) -> bool {
+    let mut magic = [0u8; 3];
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
+        .is_ok_and(|()| matches!(magic, [0xff, 0xff, 0xfe | 0xff]))
+}
 
 pub fn read_mesh_bytes(path: &str) -> Result<Vec<u8>, String> {
     let path = PathBuf::from(normalize_local_path(path));
-    let extension = path
+    let is_gz = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gz"));
+    let named = if is_gz {
+        path.with_extension("")
+    } else {
+        path.clone()
+    };
+    let extension = named
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    if !MESH_EXTENSIONS.contains(&extension.as_str()) {
+    if !MESH_EXTENSIONS.contains(&extension.as_str())
+        && !SURFACE_LAYER_EXTENSIONS.contains(&extension.as_str())
+        && !is_freesurfer_surface(&path)
+    {
         return Err(format!(
             "{} is not a mesh NeuroVue can open.",
             path.display()
         ));
     }
     std::fs::read(&path).map_err(|error| format!("Couldn't read {}: {error}", path.display()))
+}
+
+/// Largest file the page converts to NIfTI: it holds the file and the copy in
+/// memory, and iOS kills a webview that grows too big.
+/// NEUROVUE_MAX_CONVERT_BYTES overrides it.
+const DEFAULT_MAX_CONVERT_BYTES: u64 =
+    if cfg!(target_os = "ios") { 128 } else { 2048 } * 1024 * 1024;
+
+fn max_convert_bytes() -> u64 {
+    std::env::var("NEUROVUE_MAX_CONVERT_BYTES")
+        .ok()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(DEFAULT_MAX_CONVERT_BYTES)
+}
+
+/// Most files looked at for DICOM, so opening a home folder by mistake ends.
+const MAX_DICOM_CANDIDATES: usize = 200_000;
+
+/// The DICOM files at `path` (one file, or a folder and its subfolders), each
+/// as u32 LE name length, UTF-8 relative name, u64 LE size, bytes. Empty when
+/// there are none. Clears what an earlier read of `path` converted to, so a
+/// series since removed doesn't reappear.
+pub fn read_dicom_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let mut files = Vec::new();
+    if path.is_file() {
+        files.push(path.to_path_buf());
+    }
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        // Not a folder, or one this user can't read.
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Links to folders aren't followed: they can loop.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            } else if entry.path().is_file() {
+                files.push(entry.path());
+            }
+        }
+        if files.len() > MAX_DICOM_CANDIDATES {
+            return Err(format!(
+                "{} holds too many files to search for DICOM. Open a folder inside it.",
+                path.display()
+            ));
+        }
+    }
+    files.sort();
+
+    let max = max_convert_bytes();
+    let mut bytes = Vec::new();
+    for file in files.iter().filter(|file| is_dicom_file(file)) {
+        let failed = |error| format!("Couldn't read {}: {error}", file.display());
+        let size = std::fs::metadata(file).map_err(failed)?.len();
+        if bytes.len() as u64 + size > max {
+            return Err(format!(
+                "The DICOM files in {} are too large to convert here (over {} MB). Open one series' folder, or convert them to NIfTI first.",
+                path.display(),
+                max / (1024 * 1024)
+            ));
+        }
+        let name = match file.strip_prefix(path) {
+            Ok(relative) if relative != Path::new("") => relative,
+            _ => Path::new(file.file_name().unwrap_or_default()),
+        }
+        .to_string_lossy()
+        .replace('\\', "/");
+        let content = std::fs::read(file).map_err(failed)?;
+        bytes.extend((name.len() as u32).to_le_bytes());
+        bytes.extend(name.as_bytes());
+        bytes.extend((content.len() as u64).to_le_bytes());
+        bytes.extend(content);
+    }
+
+    if !bytes.is_empty() {
+        let earlier = converted_volume_path(&path.join("series.nii").to_string_lossy())
+            .and_then(|file| std::fs::read_dir(file.parent()?).ok());
+        for entry in earlier.into_iter().flatten().flatten() {
+            if entry.path().extension().is_some_and(|kind| kind == "nii") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// Scanners often write DICOM with no extension, so its magic decides; files
+/// from before the magic (ACR-NEMA) go by extension.
+fn is_dicom_file(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 132];
+    let has_magic = std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok()
+        && head[128..] == *b"DICM";
+    has_magic
+        || path.extension().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("dcm") || kind.eq_ignore_ascii_case("ima")
+        })
+}
+
+/// A volume in a format only NiiVue reads, or the data file its header names.
+pub fn read_volume_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let failed = |error| format!("Couldn't read {}: {error}", path.display());
+    let max = max_convert_bytes();
+    if std::fs::metadata(path).map_err(failed)?.len() > max {
+        return Err(format!(
+            "{} is too large to convert here (over {} MB). Convert it to NIfTI first.",
+            path.display(),
+            max / (1024 * 1024)
+        ));
+    }
+    std::fs::read(path).map_err(failed)
 }
 
 /// A drawing mask: NIfTI only, as NiiVue's `loadDrawing` reads.
@@ -185,4 +336,63 @@ pub fn open_dataset_at_path(
         bids_dataset_doi: bids.as_ref().and_then(|info| info.dataset_doi.clone()),
         warm_progress: volumetric_server::warm_progress(server),
     })
+}
+
+/// Keep a share bundle's directory name to a safe single path segment.
+pub fn sanitize_share_name(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "neurovue-bundle".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Raw body: u32 LE path length, the UTF-8 path, then the file's bytes.
+pub fn split_named_bytes(body: &[u8]) -> Result<(&str, &[u8]), String> {
+    let (length, rest) = body
+        .split_first_chunk::<4>()
+        .ok_or("write_file: empty body")?;
+    let length = u32::from_le_bytes(*length) as usize;
+    let path = rest
+        .get(..length)
+        .and_then(|path| std::str::from_utf8(path).ok())
+        .ok_or("write_file: bad path")?;
+    Ok((path, &rest[length..]))
+}
+
+/// Saves a volume NiiVue converted to NIfTI in the cache; returns where.
+pub fn save_converted_volume(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = converted_volume_path(name).ok_or("write_converted_volume: bad name")?;
+    std::fs::create_dir_all(path.parent().unwrap_or(&path))
+        .map_err(|error| format!("write_converted_volume: {error}"))?;
+    std::fs::write(&path, bytes).map_err(|error| format!("write_converted_volume: {error}"))?;
+    Ok(path.display().to_string())
+}
+
+pub fn converted_volume_path(name: &str) -> Option<std::path::PathBuf> {
+    let name = Path::new(name);
+    let source = name.parent()?;
+    let mut folder = volumetric_server::cache_root()
+        .join("converted")
+        .join(format!(
+            "{:016x}",
+            volumetric_server::stable_path_hash(source)
+        ));
+    // The folder opens as the dataset, so it carries the source's name.
+    if let Some(source_name) = source.file_name() {
+        folder.push(sanitize_share_name(&source_name.to_string_lossy()));
+    }
+    Some(folder.join(sanitize_share_name(name.file_name()?.to_str()?)))
 }

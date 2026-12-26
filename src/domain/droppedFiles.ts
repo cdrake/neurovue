@@ -5,7 +5,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { isBundlePath, isDocumentPath } from './bundle'
-import { MESH_EXTENSIONS } from './meshes'
+import { DICOM_EXTENSIONS } from './dicom'
+import { type FileFormat, isSurfaceFileName } from './meshes'
 import { writeFileBody } from './saveFile'
 
 /** What a drop asks for: `datasets` replace a window's (folders, NIfTI,
@@ -16,37 +17,39 @@ export interface DropPlan {
   unknown: string[]
 }
 
-/** NiiVue's volume readers (`volume/readers`), lower-case; `.gz` is stripped
- *  before matching. NIfTI is left out: the server opens it as it is. */
-export const CONVERTED_VOLUME_EXTENSIONS = [
-  'bmp',
-  'fib',
-  'fz',
-  'gif',
-  'gqi',
-  'head',
-  'iwi.cbor',
-  'jpeg',
-  'jpg',
-  'mgh',
-  'mgz',
-  'mha',
-  'mhd',
-  'mif',
-  'mih',
-  'nhdr',
-  'npy',
-  'npz',
-  'nrrd',
-  'png',
-  'qsdr',
-  'src',
-  'tif',
-  'tiff',
-  'v',
-  'v16',
-  'vmr',
+/** NiiVue's volume readers (`volume/readers`), by the name people know them by;
+ *  lower-case, and `.gz` is stripped before matching. NIfTI is left out: the
+ *  server opens it as it is. */
+export const CONVERTED_VOLUME_FORMATS: readonly FileFormat[] = [
+  ['FreeSurfer', ['mgz', 'mgh']],
+  ['NRRD', ['nrrd', 'nhdr']],
+  ['AFNI', ['head']],
+  ['MetaImage (ITK)', ['mha', 'mhd']],
+  ['MRtrix', ['mif', 'mih']],
+  ['DSI Studio', ['fib', 'fz', 'gqi', 'qsdr', 'src']],
+  ['BrainVoyager', ['vmr', 'v16']],
+  ['ECAT7 PET', ['v']],
+  ['NumPy', ['npy', 'npz']],
+  ['TIFF, Zeiss LSM', ['tif', 'tiff', 'lsm']],
+  ['ITK-Wasm', ['iwi.cbor']],
+  ['Pictures', ['png', 'jpg', 'jpeg', 'bmp', 'gif']],
 ]
+
+const CONVERTED_VOLUME_EXTENSIONS = CONVERTED_VOLUME_FORMATS.flatMap(
+  ([, extensions]) => extensions,
+)
+
+/** For a file dialog, which matches only what follows the last dot. */
+export const VOLUME_DIALOG_FILTER = {
+  name: 'Volumes',
+  extensions: [
+    'nii',
+    'gz',
+    ...CONVERTED_VOLUME_EXTENSIONS.map((extension) =>
+      extension.replace(/^.*\./, ''),
+    ),
+  ],
+}
 
 // Detached image data, opened through its header (AFNI .BRIK, NRRD/MHA .raw).
 const DATA_EXTENSIONS = ['brik', 'raw', 'img']
@@ -82,10 +85,11 @@ export function planDrop(paths: readonly string[]): DropPlan {
       isDocumentPath(path) ||
       isNiftiPath(path) ||
       needsConversion(path) ||
+      DICOM_EXTENSIONS.includes(extension) ||
       extension === ''
     )
       plan.datasets.push(path)
-    else if (MESH_EXTENSIONS.includes(extension)) plan.meshes.push(path)
+    else if (isSurfaceFileName(fileName(path))) plan.meshes.push(path)
     else if (!DATA_EXTENSIONS.includes(extension)) plan.unknown.push(path)
   }
   return plan
@@ -129,26 +133,61 @@ async function readFile(path: string): Promise<File> {
   return new File([bytes], fileName(path))
 }
 
-// The detached data an AFNI header names by convention; NRRD and MHA headers
-// name theirs inside, which NiiVue resolves only for URLs.
-async function readPairedData(path: string): Promise<File | undefined> {
-  if (volumeExtension(path) !== 'head') return undefined
-  const base = path.replace(/\.head$/i, '')
-  for (const candidate of [`${base}.BRIK`, `${base}.BRIK.gz`]) {
+/** The data file a detached NRRD, MetaImage or MRtrix header names, or
+ *  undefined when the data is in the header's own file. */
+export function detachedDataName(header: string): string | undefined {
+  const name = header
+    .match(/^(?:data ?file:|ElementDataFile\s*=|file:)\s*(.+?)\s*$/im)?.[1]
+    .replace(/^\.\//, '')
+  if (!name || name === 'LOCAL' || /^\. \d+$/.test(name)) return undefined
+  // Beside the header only: a header must not reach other folders.
+  if (/[\\/]/.test(name) || /^LIST\b/.test(name))
+    throw new Error(
+      `The header's data must be one file beside it, not ${name}.`,
+    )
+  return name
+}
+
+// NiiVue finds detached data only for URLs. AFNI's shares the header's name;
+// the other headers name theirs.
+async function readPairedData(
+  path: string,
+  header: File,
+): Promise<File | undefined> {
+  const extension = volumeExtension(path)
+  let candidates: string[]
+  if (extension === 'head') {
+    const base = path.replace(/\.head$/i, '')
+    candidates = [`${base}.BRIK`, `${base}.BRIK.gz`]
+  } else if (['nhdr', 'mhd', 'mih'].includes(extension)) {
+    const name = detachedDataName(await header.slice(0, 65536).text())
+    if (!name) return undefined
+    const folder = path.slice(0, path.length - fileName(path).length)
+    // MRtrix writes an offset after the name.
+    candidates = [folder + name, folder + name.replace(/ \d+$/, '')]
+  } else return undefined
+  for (const candidate of candidates) {
     try {
       return await readFile(candidate)
     } catch {}
   }
-  return undefined
+  throw new Error(
+    `${fileName(path)} keeps its image in ${fileName(candidates[candidates.length - 1])}, which NeuroVue couldn't read beside it.`,
+  )
+}
+
+/** `path` itself if the server reads it, or a NIfTI copy in the cache. */
+export async function asNifti(path: string): Promise<string> {
+  return needsConversion(path) ? convertToNifti(path) : path
 }
 
 /** Converts a volume NiiVue reads to NIfTI in the cache; returns its path. */
 export async function convertToNifti(path: string): Promise<string> {
-  const [file, urlImageData, { default: NiiVue }] = await Promise.all([
+  const [file, { default: NiiVue }] = await Promise.all([
     readFile(path),
-    readPairedData(path),
     import('@niivue/niivue/webgl2'),
   ])
+  const urlImageData = await readPairedData(path, file)
   // Never attached to a canvas: it only parses and writes.
   const nv = new NiiVue({ backend: 'webgl2' })
   await nv.loadVolumes([{ url: file, urlImageData }])
