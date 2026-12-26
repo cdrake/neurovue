@@ -507,7 +507,7 @@ export interface NiiVueLike {
   volumeIllumination?: number
   volumeGradientOpacity?: number
   volumeSilhouette?: number
-  // VOLUME_RENDER_MODE: 0 composite, 1 maximum-intensity projection, 3 cinematic.
+  // VOLUME_RENDER_MODE: 0 composite, 1 maximum-intensity projection, 2 slices, 3 cinematic.
   volumeRenderMode?: number
   model?: {
     scene?: {
@@ -589,6 +589,7 @@ const NIVUE_SHOW_RENDER_ALWAYS = 1
 const NIVUE_RENDER_MODES: Record<RenderShading['renderMode'], number> = {
   composite: 0,
   mip: 1,
+  slices: 2,
   cinematic: 3,
 }
 // NiiVue `change` properties that make up a RenderShading.
@@ -902,6 +903,8 @@ export function NiivueStage({
   // Current crosshair location (mirrored from NiiVue) — drives the touch slice
   // slider so it stays in sync with clicks/paging from any source.
   const [location, setLocation] = useState<NiiVueLocation | null>(null)
+  // A slider drag moves several times per render, so it steps from here.
+  const locationRef = useRef<NiiVueLocation | null>(null)
   // Measure tool: press-drag-release on a 2D slice places a ruler. Off by
   // default so a click still moves the crosshair.
   // One of measure, shapes and draw at a time; each keeps its picked tool.
@@ -944,6 +947,7 @@ export function NiivueStage({
   // goes through the in-place mesh effect instead of a reload.
   const isMeshOnly = layers.length === 0 && meshes.length > 0
   const isRenderMode = viewMode === 'render'
+  const isSlicesRender = isRenderMode && shading.renderMode === 'slices'
   const currentViewLabel = (
     VIEW_MODES.find((mode) => mode.id === viewMode) ??
     VIEW_MODES[VIEW_MODES.length - 1]
@@ -1133,6 +1137,7 @@ export function NiivueStage({
         if (nv.addEventListener) {
           locationListener = (event) => {
             if (cancelled) return
+            locationRef.current = event.detail
             setLocation(event.detail)
             onLocationChange?.(event.detail)
           }
@@ -2467,7 +2472,8 @@ export function NiivueStage({
       return
     }
 
-    if (renderWheelMode === 'clip-plane') {
+    // NiiVue ignores clip planes in the Slices look.
+    if (renderWheelMode === 'clip-plane' && !isSlicesRender) {
       // Always handle the wheel ourselves: drive the active plane's depth
       // through React state (the same value the depth slider owns) rather than
       // letting NiiVue mutate hidden internal state. That keeps React the single
@@ -2587,19 +2593,20 @@ export function NiivueStage({
   // and pinch-zooms, but has no through-plane paging (that was wheel-only), so
   // on a phone this slider is the only way to change slice.
   const sliceAxis = SLICE_AXIS_INDEX[viewMode]
-  const sliceDim =
-    sliceAxis !== undefined && primaryItem
-      ? (primaryItem.shape[sliceAxis] ?? 0)
-      : 0
-  const sliceMax = Math.max(0, sliceDim - 1)
-  const currentVox =
-    sliceAxis !== undefined ? location?.vox?.[sliceAxis] : undefined
-  const sliceValue =
+  // `vox` is in the loaded volume's RAS order, which the file's shape may not be.
+  const loadedDims = nvRef.current?.volumes?.[0]?.dimsRAS?.slice(1, 4)
+  function slicePosition(axis: number): { value: number; max: number } {
+    const dims = loadedDims ?? primaryItem?.shape
+    const max = Math.max(0, (dims?.[axis] ?? 0) - 1)
+    const vox = location?.vox?.[axis]
     // Number.isFinite (not typeof === 'number', which is true for NaN) — a
     // non-finite vox from a degenerate volume would otherwise become value={NaN}.
-    Number.isFinite(currentVox)
-      ? clamp(Math.round(currentVox as number), 0, sliceMax)
-      : Math.floor(sliceMax / 2)
+    const value = Number.isFinite(vox)
+      ? clamp(Math.round(vox as number), 0, max)
+      : Math.floor(max / 2)
+    return { value, max }
+  }
+  const { value: sliceValue, max: sliceMax } = slicePosition(sliceAxis ?? 0)
   const showSliceSlider =
     sliceAxis !== undefined && !!primaryItem && sliceMax > 0
 
@@ -2692,18 +2699,18 @@ export function NiivueStage({
     return sliceRuns(flags)
   }, [sliceAxis, layerSliceFlags, drawingRevision, hasDrawing])
 
-  function pageToSlice(target: number): void {
+  function pageToSlice(axis: number, target: number): void {
     const nv = nvRef.current
-    if (sliceAxis === undefined || !nv?.moveCrosshairInVox) return
+    if (!nv?.moveCrosshairInVox) return
+    const { value, max } = slicePosition(axis)
     // Step from the exact (often fractional) crosshair voxel, not the rounded
     // slider value, or the move lands one slice off.
-    const from = Number.isFinite(currentVox)
-      ? (currentVox as number)
-      : sliceValue
-    const delta = clamp(Math.round(target), 0, sliceMax) - from
+    const vox = locationRef.current?.vox?.[axis]
+    const from = Number.isFinite(vox) ? (vox as number) : value
+    const delta = clamp(Math.round(target), 0, max) - from
     if (Math.abs(delta) < 1e-6) return
     const step: [number, number, number] = [0, 0, 0]
-    step[sliceAxis] = delta
+    step[axis] = delta
     nv.moveCrosshairInVox(...step)
   }
 
@@ -2718,7 +2725,8 @@ export function NiivueStage({
   // The slider drives the active plane, or the first enabled one until a chip
   // is picked; dragging it makes that plane active (as clicking its chip does).
   const sliderClip = activeClip ?? enabledClipPlanes[0] ?? null
-  const showClipControl = isRenderMode && enabledClipPlanes.length > 0
+  const showClipControl =
+    isRenderMode && !isSlicesRender && enabledClipPlanes.length > 0
 
   const stageControlsState: StageControlsState = {
     magnify: primaryItem ? isMagnifying : null,
@@ -2798,6 +2806,14 @@ export function NiivueStage({
           marks: sliceMarks,
         }
       : null,
+    planes:
+      isSlicesRender && primaryItem
+        ? [
+            { axis: 2, label: 'Axial' },
+            { axis: 1, label: 'Coronal' },
+            { axis: 0, label: 'Sagittal' },
+          ].map((plane) => ({ ...plane, ...slicePosition(plane.axis) }))
+        : null,
     clip: showClipControl
       ? {
           planes: enabledClipPlanes.map((plane) => ({
@@ -2864,7 +2880,10 @@ export function NiivueStage({
     brush: setBrushSize,
     wandTolerance: setWandTolerance,
     wandVolume: setWandVolume,
-    slice: pageToSlice,
+    slice: (index) => {
+      if (sliceAxis !== undefined) pageToSlice(sliceAxis, index)
+    },
+    planeSlice: pageToSlice,
     sliceMarkTap: goToMarkedInk,
     clipPlane: (id) => onClipPlaneActivate?.(id),
     clipDepth: (id, depth) => {

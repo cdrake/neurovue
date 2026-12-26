@@ -3639,7 +3639,9 @@ export function App(): JSX.Element {
                     onShow={(index) => void showDeckStep(index)}
                   />
                 ) : null}
-                {viewMode === 'render' && selected ? (
+                {viewMode === 'render' &&
+                selected &&
+                shading.renderMode !== 'slices' ? (
                   <WheelBadge
                     planeLabel={
                       renderWheelMode === 'clip-plane'

@@ -67,6 +67,7 @@ function recorder(): { calls: string[]; actions: StageControlsActions } {
     pen: log('pen'),
     brush: log('brush'),
     slice: log('slice'),
+    planeSlice: log('planeSlice'),
     clipPlane: log('clipPlane'),
     clipDepth: log('clipDepth'),
     sliceMarkTap: log('sliceMarkTap'),
@@ -112,6 +113,14 @@ test('sets controls through the stage actions', () => {
   setStageControl(live, 'draw', { value: true })
   expect(setStageControl(live, 'slice', { value: 42.4 }).value).toBe(9)
   expect(calls).toEqual(['look:cinematic', 'draw', 'slice:9'])
+})
+
+test('moves one of the orthogonal slices', () => {
+  const { calls, actions } = recorder()
+  const planes = [{ axis: 2, label: 'Axial', value: 3, max: 9 }]
+  const live = { state: { ...state, slice: null, planes }, actions }
+  expect(setStageControl(live, 'slice-2', { value: 42.4 }).value).toBe(9)
+  expect(calls).toEqual(['planeSlice:2:9'])
 })
 
 test('refuses in words', () => {
