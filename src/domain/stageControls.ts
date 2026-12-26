@@ -272,6 +272,10 @@ export interface StageControlsState {
     /** Runs of slices holding a drawing, as inclusive [first, last]. */
     marks: readonly (readonly [number, number])[]
   } | null
+  /** The 3D render's orthogonal slices, one slider each; `axis` is the voxel axis. */
+  planes?:
+    | readonly { axis: number; label: string; value: number; max: number }[]
+    | null
   clip: {
     planes: readonly { id: string; label: string }[]
     /** The plane the slider moves, highlighted only while it is active. */
@@ -314,6 +318,7 @@ export interface StageControlsActions {
   wandTolerance(tolerance: number): void
   wandVolume(volume: boolean): void
   slice(index: number): void
+  planeSlice(axis: number, index: number): void
   /** A tap on the slice slider: on a mark, go to that run's busiest slice. */
   sliceMarkTap(index: number): void
   clipPlane(id: string): void
@@ -888,6 +893,24 @@ export class StageControls implements OverlayRenderer {
       })
     }
 
+    const planes = state.planes ?? []
+    for (const { axis, label, value, max } of planes) {
+      sliders.push({
+        id: `slice-${axis}`,
+        label,
+        x: 0,
+        y: 0,
+        width: 160,
+        min: 0,
+        max,
+        step: 1,
+        value,
+        showValue: true,
+        format: (index) => `${index + 1} / ${max + 1}`,
+        onInput: (index) => this.actions?.planeSlice(axis, index),
+      })
+    }
+
     // The clip planes and the active one's depth, in the same place.
     const { clip } = state
     if (clip) {
@@ -1073,11 +1096,35 @@ export class StageControls implements OverlayRenderer {
       this.layout(state, width, height, frame, true)
       return
     }
+    const besideCube = width - 2 * clearance.cube - 24
+    if (planes.length > 0) {
+      // Side by side where each gets a usable track, else stacked.
+      const isRow = besideCube >= planes.length * (140 + GROUP_GAP)
+      const total = Math.max(160, Math.min(isRow ? 840 : 560, besideCube))
+      const sliderWidth = isRow
+        ? (total - (planes.length - 1) * GROUP_GAP) / planes.length
+        : total
+      const sliderHeight =
+        this.sliders.getLayout(`slice-${planes[0].axis}`)?.height ??
+        CONTROL_HEIGHT
+      const step = sliderHeight + ROW_GAP
+      const top = bottom - sliderHeight - (isRow ? 0 : planes.length - 1) * step
+      const fits = stackBottom + ROW_GAP <= top
+      planes.forEach(({ axis }, index) => {
+        const id = `slice-${axis}`
+        if (!fits) this.sliders.removeSlider(id)
+        else
+          this.sliders.updateSlider(id, {
+            x:
+              (width - total) / 2 +
+              (isRow ? index * (sliderWidth + GROUP_GAP) : 0),
+            y: top + (isRow ? 0 : index * step),
+            width: sliderWidth,
+          })
+      })
+    }
     if (clip) {
-      const total = Math.max(
-        160,
-        Math.min(560, width - 2 * clearance.cube - 24),
-      )
+      const total = Math.max(160, Math.min(560, besideCube))
       const chips = this.segmenteds.getLayout('clip-planes')
       const chipsWidth = chips?.width ?? 0
       const sliderLayout = this.sliders.getLayout('clip-depth')

@@ -207,6 +207,18 @@ export function stageControlStates(state: StageControlsState): ControlState[] {
       enabled: true,
     })
   }
+  for (const { axis, label, value, max } of state.planes ?? []) {
+    controls.push({
+      id: `slice-${axis}`,
+      kind: 'slider',
+      label,
+      min: 0,
+      max,
+      step: 1,
+      value,
+      enabled: true,
+    })
+  }
   const { clip } = state
   if (clip) {
     controls.push(
@@ -297,6 +309,12 @@ export function setStageControl(
       if (id === 'slice') {
         const index = Math.round(clamped)
         actions.slice(index)
+        return { ...control, value: index }
+      }
+      const sliced = state.planes?.find(({ axis }) => id === `slice-${axis}`)
+      if (sliced) {
+        const index = Math.round(clamped)
+        actions.planeSlice(sliced.axis, index)
         return { ...control, value: index }
       }
       if (id === 'wand-tolerance') {

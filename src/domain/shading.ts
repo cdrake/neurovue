@@ -16,13 +16,19 @@ export interface RenderShading {
   silhouette: number
   /**
    * How the volume is drawn: the composite ray march, a maximum-intensity
-   * projection, or NiiVue's cinematic path tracer (soft shadows and ambient
-   * occlusion, refined over a few frames).
+   * projection, the three orthogonal slices through the crosshair, or NiiVue's
+   * cinematic path tracer (soft shadows and ambient occlusion, refined over a
+   * few frames).
    */
-  renderMode: 'composite' | 'mip' | 'cinematic'
+  renderMode: 'composite' | 'mip' | 'slices' | 'cinematic'
 }
 
-export type ShadingPresetId = 'standard' | 'lit' | 'mip' | 'cinematic'
+export type ShadingPresetId =
+  | 'standard'
+  | 'lit'
+  | 'mip'
+  | 'slices'
+  | 'cinematic'
 
 export const SHADING_PRESETS: ReadonlyArray<{
   id: ShadingPresetId
@@ -57,6 +63,16 @@ export const SHADING_PRESETS: ReadonlyArray<{
       gradientOpacity: 0,
       silhouette: 0,
       renderMode: 'mip',
+    },
+  },
+  {
+    id: 'slices',
+    label: 'Slices',
+    shading: {
+      illumination: 0,
+      gradientOpacity: 0,
+      silhouette: 0,
+      renderMode: 'slices',
     },
   },
   {

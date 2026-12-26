@@ -27,6 +27,7 @@ const TOUCH: Section = {
     ['Double-tap (2D)', 'Fit the slices again, with no tool on'],
     ['Slice slider', 'Next or previous slice'],
     ['Plane chips + slider', 'Pick and move a clip plane'],
+    ['Slices look (3D)', 'Orthogonal slices, with a slider for each'],
     [
       'Apple Pencil',
       'Draws while Draw is on; after that a finger only moves the view',
@@ -41,6 +42,7 @@ const MOUSE_AND_KEYS: readonly Section[] = [
       ['Wheel', 'Zoom, or move the active clip plane'],
       ['Drag', 'Rotate'],
       ['C', 'Next clip plane (the wheel moves it)'],
+      ['Slices look', 'Orthogonal slices, with a slider for each'],
       ['1  3  7', 'Coronal, sagittal, axial view'],
       ['Ctrl+1  3  7', 'The opposite side'],
     ],

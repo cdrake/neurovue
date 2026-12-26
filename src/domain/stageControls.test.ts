@@ -231,6 +231,49 @@ test('the tools fold away, and the slice slider gives way to them', () => {
   expect(sliders.ids).toEqual(['slice'])
 })
 
+// iPhone portrait, iPhone landscape, a Mac window, and a pane too short for any.
+test.each([
+  [375, 650, 3, 3],
+  [844, 390, 3, 1],
+  [1400, 900, 3, 1],
+  [375, 220, 0, 0],
+])('the slice sliders at %d x %d', (width, height, count, rows) => {
+  const sliders = new FakeSliders((spec) => spec.width ?? 0)
+  const controls = new StageControls({
+    metrics: { glyphs: new Map() },
+  } as never)
+  Object.assign(controls, {
+    buttons: new FakeButtons((spec) => spec.width ?? 60),
+    segmenteds: new FakeSegmenteds((spec) => 60 * (spec.segments?.length ?? 0)),
+    sliders,
+    controls: { requestRedraw() {}, drawOverlay() {} },
+  })
+  const state = {
+    ...phone,
+    draw: null,
+    palette: null,
+    slice: null,
+    planes: [2, 1, 0].map((axis) => ({
+      axis,
+      label: `${axis}`,
+      value: 0,
+      max: 9,
+    })),
+  } as StageControlsState
+  controls.update(state, {} as never)
+  controls.drawOverlay({ bounds: { width, height }, dpr: 1 } as OverlayFrame)
+  const placed = [...sliders.specs.values()] as (Spec & {
+    x: number
+    y: number
+  })[]
+  expect(placed.length).toBe(count)
+  expect(new Set(placed.map(({ y }) => y)).size).toBe(rows)
+  for (const { x, width: w = 0 } of placed) {
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(x + w).toBeLessThanOrEqual(width)
+  }
+})
+
 type Palette = {
   isShown: boolean
   measure(): { reach: number } | null

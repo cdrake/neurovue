@@ -839,6 +839,7 @@ export function SlideStage({
     wandVolume: nothing,
     slice: nothing,
     sliceMarkTap: nothing,
+    planeSlice: nothing,
     clipPlane: nothing,
     clipDepth: nothing,
   }
