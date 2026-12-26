@@ -29,3 +29,26 @@ export function rememberUiMode(mode: UiMode): void {
     // localStorage may be disabled — the choice just won't survive a relaunch.
   }
 }
+
+/** How the workbench browses the dataset: thumbnails or a sortable table. */
+export type DatasetView = 'grid' | 'table'
+
+const DATASET_VIEW_KEY = 'neurovue.datasetView.v1'
+
+export function loadRememberedDatasetView(): DatasetView {
+  try {
+    return window.localStorage.getItem(DATASET_VIEW_KEY) === 'table'
+      ? 'table'
+      : 'grid'
+  } catch {
+    return 'grid'
+  }
+}
+
+export function rememberDatasetView(view: DatasetView): void {
+  try {
+    window.localStorage.setItem(DATASET_VIEW_KEY, view)
+  } catch {
+    // As above.
+  }
+}
