@@ -1378,6 +1378,10 @@ mod tests {
         let old = converted_volume_path(&root.join("9_old.nii").to_string_lossy()).unwrap();
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         std::fs::write(&old, "old").unwrap();
+        let outside = root.with_extension("outside.dcm");
+        std::fs::write(&outside, &dicom).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("linked.dcm")).unwrap();
 
         let mut expected = 9u32.to_le_bytes().to_vec();
         expected.extend(b"T1/IM0001");
@@ -1386,6 +1390,7 @@ mod tests {
         assert_eq!(read_dicom_bytes(&root).unwrap(), expected);
         assert!(!old.exists());
 
+        std::fs::remove_file(&outside).unwrap();
         std::fs::remove_dir_all(old.parent().unwrap().parent().unwrap()).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }

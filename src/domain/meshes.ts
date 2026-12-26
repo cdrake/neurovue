@@ -148,11 +148,19 @@ function magicOf(bytes: ArrayBuffer): number {
   return bytes.byteLength < 4 ? 0 : new DataView(bytes).getUint32(0) >>> 8
 }
 
-function isLayerFile(name: string, bytes: ArrayBuffer): boolean {
+export async function isLayerFile(
+  name: string,
+  bytes: ArrayBuffer,
+): Promise<boolean> {
   const extension = extensionOf(name)
   if (LAYER_EXTENSIONS.includes(extension)) return true
-  if (extension === 'gii')
-    return !new TextDecoder().decode(bytes).includes('NIFTI_INTENT_POINTSET')
+  if (extension === 'gii') {
+    const file = new Blob([bytes])
+    const xml = name.toLowerCase().endsWith('.gz')
+      ? new Response(file.stream().pipeThrough(new DecompressionStream('gzip')))
+      : file
+    return !(await xml.text()).includes('NIFTI_INTENT_POINTSET')
+  }
   if (MESH_EXTENSIONS.includes(extension)) return false
   const magic = magicOf(bytes)
   if (magic === SURFACE_MAGIC) return false
@@ -208,7 +216,7 @@ export async function addSurfaceFiles(
     paths.map(async (path) => {
       const name = baseName(path)
       const bytes = await readSurfaceBytes(path)
-      const isLayer = targetId !== undefined || isLayerFile(name, bytes)
+      const isLayer = targetId !== undefined || (await isLayerFile(name, bytes))
       return { name, bytes, isLayer }
     }),
   )

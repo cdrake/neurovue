@@ -200,10 +200,14 @@ pub fn read_dicom_bytes(path: &Path) -> Result<Vec<u8>, String> {
             continue;
         };
         for entry in entries.flatten() {
-            // Links to folders aren't followed: they can loop.
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            // Links aren't followed: they can loop, or leave the folder an
+            // agent is allowed to read.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
                 folders.push(entry.path());
-            } else if entry.path().is_file() {
+            } else if kind.is_file() {
                 files.push(entry.path());
             }
         }

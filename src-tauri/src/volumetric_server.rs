@@ -3648,8 +3648,8 @@ pub(crate) fn iso8601_utc_now() -> String {
 
 const DEFAULT_MAX_VOLUMES: usize = 512;
 const MAX_PYRAMID_LEVEL: u8 = 3;
-// v5: levels of a big-endian source keep its affine.
-const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v5";
+// v6: levels of a label volume are sampled, not averaged.
+const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v6";
 // v3: previews are drawn right- and front-up, whatever the storage order.
 const PREVIEW_DISK_CACHE_NAME: &str = "preview-cache-v3";
 

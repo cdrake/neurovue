@@ -1235,6 +1235,8 @@ export function App(): JSX.Element {
     const next = await addSurfaceFiles(() => meshesRef.current, paths, targetId)
     // A mesh on its own is a 3D object; slices of nothing would be blank.
     if (items.length === 0) setViewMode('render')
+    // Another add can finish before the next render.
+    meshesRef.current = next
     setMeshes(next)
     const names = paths.map((path) => path.split(/[\\/]/).pop() ?? path)
     setStatus(

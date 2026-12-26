@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { autoLayer, layerSource } from './meshes'
+import { autoLayer, isLayerFile, layerSource } from './meshes'
 
 function curvFile(values: number[], count = values.length): File {
   const view = new DataView(new ArrayBuffer(15 + 4 * values.length))
@@ -36,4 +36,14 @@ test('a layer draws as its kind of data', () => {
   expect(styleOf('lh.thickness', [0, 2.5])).toBe('window')
   expect(styleOf('lh.sig.mgh', [-3, 0, 4])).toBe('threshold')
   expect(styleOf('lh.aparc.annot', [1, 2], true)).toBe('label')
+})
+
+test('a compressed GIfTI is a surface when it holds points', async () => {
+  const isLayer = (intent: string) =>
+    isLayerFile(
+      'cortex.gii.gz',
+      Bun.gzipSync(`<DataArray Intent="${intent}"/>`).buffer as ArrayBuffer,
+    )
+  expect(await isLayer('NIFTI_INTENT_POINTSET')).toBe(false)
+  expect(await isLayer('NIFTI_INTENT_SHAPE')).toBe(true)
 })
