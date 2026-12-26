@@ -3138,9 +3138,11 @@ async function syncLayers(
 ): Promise<MeshLayer> {
   const wanted = mesh.layers ?? []
   const shown = [...(loaded.layers ?? [])]
+  // Values inside the mesh file are a NiiVue layer too, ahead of ours.
+  const offset = (nv.meshes?.[meshIndex]?.layers?.length ?? 0) - shown.length
   for (let index = shown.length - 1; index >= 0; index--) {
     if (wanted.some((layer) => layer.id === shown[index].id)) continue
-    await nv.removeMeshLayer?.(meshIndex, index)
+    await nv.removeMeshLayer?.(meshIndex, offset + index)
     autos.delete(shown[index].id)
     shown.splice(index, 1)
   }
@@ -3156,12 +3158,12 @@ async function syncLayers(
           opacity: 0,
         })
         const target = nv.meshes?.[meshIndex]
-        const values = target?.layers?.[index]?.values
+        const values = target?.layers?.[offset + index]?.values
         if (!values) throw new Error('it has no values')
         const vertices = (target?.positions?.length ?? 0) / 3
         // NiiVue only warns about a map made for another surface.
         if (values.length < vertices || values.length % vertices !== 0) {
-          await nv.removeMeshLayer?.(meshIndex, index)
+          await nv.removeMeshLayer?.(meshIndex, offset + index)
           throw new Error(
             `it has ${values.length} values and the surface has ${vertices} vertices`,
           )
@@ -3169,7 +3171,7 @@ async function syncLayers(
         const auto = autoLayer(
           layer.name,
           values.subarray(0, vertices),
-          target?.layers?.[index].colormapLabel != null,
+          target?.layers?.[offset + index].colormapLabel != null,
         )
         autos.set(layer.id, auto)
         added[layer.id] = auto
@@ -3186,7 +3188,7 @@ async function syncLayers(
     if (auto)
       await nv.setMeshLayerProperty?.(
         meshIndex,
-        index,
+        offset + index,
         layerDisplay(layer, auto),
       )
     shown[index] = layer

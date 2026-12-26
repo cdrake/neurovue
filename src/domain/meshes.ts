@@ -148,6 +148,15 @@ function magicOf(bytes: ArrayBuffer): number {
   return bytes.byteLength < 4 ? 0 : new DataView(bytes).getUint32(0) >>> 8
 }
 
+/** A `.gz` file's contents; any other file's own bytes. */
+function unzipped(name: string, file: Blob): Promise<ArrayBuffer> {
+  return new Response(
+    name.toLowerCase().endsWith('.gz')
+      ? file.stream().pipeThrough(new DecompressionStream('gzip'))
+      : file,
+  ).arrayBuffer()
+}
+
 export async function isLayerFile(
   name: string,
   bytes: ArrayBuffer,
@@ -155,11 +164,10 @@ export async function isLayerFile(
   const extension = extensionOf(name)
   if (LAYER_EXTENSIONS.includes(extension)) return true
   if (extension === 'gii') {
-    const file = new Blob([bytes])
-    const xml = name.toLowerCase().endsWith('.gz')
-      ? new Response(file.stream().pipeThrough(new DecompressionStream('gzip')))
-      : file
-    return !(await xml.text()).includes('NIFTI_INTENT_POINTSET')
+    const xml = new TextDecoder().decode(
+      await unzipped(name, new Blob([bytes])),
+    )
+    return !xml.includes('NIFTI_INTENT_POINTSET')
   }
   if (MESH_EXTENSIONS.includes(extension)) return false
   const magic = magicOf(bytes)
@@ -289,7 +297,7 @@ export function meshSource(mesh: MeshLayer): File {
 /** The layer as NiiVue reads it. Its curv reader rescales to 0..1, so those
  *  files go in as MZ3 scalars, which keep their units (mm for thickness). */
 export async function layerSource(layer: SurfaceLayer): Promise<File> {
-  const bytes = await layer.file.arrayBuffer()
+  const bytes = await unzipped(layer.name, layer.file)
   if (magicOf(bytes) !== CURV_MAGIC) return layer.file
   const curv = new DataView(bytes)
   const count = bytes.byteLength < 15 ? 0 : curv.getUint32(3)

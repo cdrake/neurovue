@@ -27,6 +27,12 @@ test('a FreeSurfer map reaches NiiVue in its own units', async () => {
     2.5, -1, 0,
   ])
   await expect(layerSource(layer(curvFile([1, 2], 9)))).rejects.toThrow()
+
+  const zipped = Bun.gzipSync(await curvFile([2.5, -1, 0]).arrayBuffer())
+  const fromZip = await layerSource(
+    layer(new File([zipped], 'lh.thickness.gz')),
+  )
+  expect(await fromZip.arrayBuffer()).toEqual(await source.arrayBuffer())
 })
 
 test('a layer draws as its kind of data', () => {
