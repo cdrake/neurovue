@@ -204,14 +204,13 @@ export async function readMeshLayer(
 }
 
 /**
- * Read surfaces, tracts and surface layers and add them to `meshes`. A layer
- * goes on the mesh `targetId`, else on the last surface of its hemisphere.
+ * Read surfaces, tracts and surface layers; returns what adds them to a list. A
+ * layer goes on the mesh `targetId`, else on the last surface of its hemisphere.
  */
-export async function addSurfaceFiles(
-  meshes: () => readonly MeshLayer[],
+export async function readSurfaceFiles(
   paths: readonly string[],
   targetId?: string,
-): Promise<MeshLayer[]> {
+): Promise<(meshes: readonly MeshLayer[]) => MeshLayer[]> {
   const files = await Promise.all(
     paths.map(async (path) => {
       const name = baseName(path)
@@ -220,8 +219,15 @@ export async function addSurfaceFiles(
       return { name, bytes, isLayer }
     }),
   )
-  // Read `meshes` only now: it may have changed while the files loaded.
-  const next = [...meshes()]
+  return (meshes) => placeSurfaceFiles(meshes, files, targetId)
+}
+
+function placeSurfaceFiles(
+  meshes: readonly MeshLayer[],
+  files: readonly { name: string; bytes: ArrayBuffer; isLayer: boolean }[],
+  targetId?: string,
+): MeshLayer[] {
+  const next = [...meshes]
   for (const { name, bytes, isLayer } of files) {
     if (!isLayer) next.push(newMesh(name, bytes, next.length))
   }

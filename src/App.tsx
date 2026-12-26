@@ -198,13 +198,13 @@ import {
   panelsForTierChange,
 } from './domain/layoutTier'
 import {
-  addSurfaceFiles,
   isTract,
   type MeshLayer,
   meshColorFromHex,
   meshColorHex,
   pickSurfaceFiles,
   readBundleMeshes,
+  readSurfaceFiles,
   type SurfaceLayer,
   type SurfaceLayerAuto,
 } from './domain/meshes'
@@ -1232,11 +1232,12 @@ export function App(): JSX.Element {
     paths: readonly string[],
     targetId?: string,
   ): Promise<string[]> {
-    const next = await addSurfaceFiles(() => meshesRef.current, paths, targetId)
+    const addTo = await readSurfaceFiles(paths, targetId)
+    // No await from here to the ref: another add may be finishing too.
+    const next = addTo(meshesRef.current)
+    meshesRef.current = next
     // A mesh on its own is a 3D object; slices of nothing would be blank.
     if (items.length === 0) setViewMode('render')
-    // Another add can finish before the next render.
-    meshesRef.current = next
     setMeshes(next)
     const names = paths.map((path) => path.split(/[\\/]/).pop() ?? path)
     setStatus(
