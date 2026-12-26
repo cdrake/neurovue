@@ -66,6 +66,7 @@ const MOUSE_AND_KEYS: readonly Section[] = [
     title: 'Everywhere',
     rows: [
       ['Wheel on the dataset desktop', 'Zoom the thumbnails'],
+      ['Click a table heading', 'Sort up, down, or not at all'],
       ['Esc', 'Put the tool away, or leave full screen or Present'],
       ['?', 'This sheet'],
     ],

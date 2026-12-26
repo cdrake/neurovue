@@ -50,7 +50,10 @@ export function volumeImageTypeLabel(item: DesktopItem): string {
 
 // BIDS entity (e.g. `sub-01`, `ses-pre`) pulled from the item's identity
 // strings (label / id / paths). Returns null when the entity isn't present.
-function bidsEntity(item: DesktopItem, entity: 'sub' | 'ses'): string | null {
+export function bidsEntity(
+  item: DesktopItem,
+  entity: 'sub' | 'ses' | 'task' | 'run',
+): string | null {
   const pattern = new RegExp(`(?:^|[^a-z0-9])${entity}-([a-z0-9]+)`, 'i')
   for (const candidate of volumeIdentityCandidates(item)) {
     const match = pattern.exec(safeDecodeURIComponent(candidate))

@@ -27,6 +27,7 @@ import {
   GripVertical,
   Keyboard,
   Layers,
+  LayoutGrid,
   LayoutPanelLeft,
   LoaderCircle,
   Maximize2,
@@ -46,6 +47,7 @@ import {
   Share2,
   SlidersHorizontal,
   SquareTerminal,
+  Table2,
   Tablet,
   Workflow,
   X,
@@ -103,6 +105,7 @@ import {
 } from './components/SlideStage'
 import { TerminalPanel } from './components/TerminalPanel'
 import { VolumeFilterPanel } from './components/VolumeFilterPanel'
+import { VolumeTable } from './components/VolumeTable'
 import { WelcomeScreen } from './components/WelcomeScreen'
 import { type BlockSelection, blockSizeMM } from './domain/blockPick'
 import {
@@ -219,7 +222,10 @@ import { openSlideUrl, type SlideFrame, slideName } from './domain/slides'
 import { COARSE_POINTER } from './domain/stageControls'
 import { pushCut, stackLevels } from './domain/subvolumeStack'
 import {
+  type DatasetView,
+  loadRememberedDatasetView,
   loadRememberedUiMode,
+  rememberDatasetView,
   rememberUiMode,
   type UiMode,
 } from './domain/uiMode'
@@ -664,6 +670,11 @@ export function App(): JSX.Element {
     void createNeuroflowClient()
       .reveal(path)
       .catch((error) => setStatus(String(error)))
+  }
+  const [datasetView, setDatasetView] = useState(loadRememberedDatasetView)
+  function showDatasetView(view: DatasetView): void {
+    setDatasetView(view)
+    rememberDatasetView(view)
   }
   function showLeftPane(pane: 'dataset' | 'pipelines'): void {
     setLeftPane(pane)
@@ -2152,6 +2163,8 @@ export function App(): JSX.Element {
             ? desktopZoom
             : Math.min(Math.max(zoom, MIN_DESKTOP_ZOOM), MAX_DESKTOP_ZOOM)
         showDatasetPane()
+        // Not remembered: the person's own choice returns next launch.
+        setDatasetView('grid')
         setDesktopZoom(next)
         if (volume !== undefined) {
           // Center the tile once the pane and the new zoom have laid out.
@@ -3463,16 +3476,54 @@ export function App(): JSX.Element {
                   <LeftPaneTabs active={leftPane} onChange={showLeftPane} />
                 ) : null}
                 <div className="nv-pane-body" hidden={leftPane !== 'dataset'}>
-                  <DatasetDesktop
-                    datasetName={datasetName}
-                    items={filteredItems}
-                    manifest={manifest}
-                    selected={selected}
-                    zoom={desktopZoom}
-                    onZoom={setDesktopZoom}
-                    onSelect={(item) => showVolume(item.id)}
-                    onClearFilters={clearFilters}
-                  />
+                  {/* biome-ignore lint/a11y/useSemanticElements: a two-button switch, not a form group. */}
+                  <div
+                    className="nv-dataset-view-toggle"
+                    role="group"
+                    aria-label="Dataset layout"
+                  >
+                    <button
+                      aria-label="Grid"
+                      aria-pressed={datasetView === 'grid'}
+                      className="nv-pane-icon-button"
+                      onClick={() => showDatasetView('grid')}
+                      title="Thumbnails"
+                      type="button"
+                    >
+                      <LayoutGrid size={16} />
+                    </button>
+                    <button
+                      aria-label="Table"
+                      aria-pressed={datasetView === 'table'}
+                      className="nv-pane-icon-button"
+                      onClick={() => showDatasetView('table')}
+                      title="Table"
+                      type="button"
+                    >
+                      <Table2 size={16} />
+                    </button>
+                  </div>
+                  {datasetView === 'table' ? (
+                    <VolumeTable
+                      datasetName={datasetName}
+                      allItems={items}
+                      items={filteredItems}
+                      selectedId={selected?.id ?? null}
+                      onSelect={(item) => showVolume(item.id)}
+                      onClearFilters={clearFilters}
+                    />
+                  ) : (
+                    <DatasetDesktop
+                      datasetName={datasetName}
+                      items={filteredItems}
+                      manifest={manifest}
+                      selected={selected}
+                      zoom={desktopZoom}
+                      onZoom={setDesktopZoom}
+                      onSelect={(item) => showVolume(item.id)}
+                      onClearFilters={clearFilters}
+                    />
+                  )}
                 </div>
                 {pipelinesMounted ? (
                   <Suspense fallback={null}>
@@ -3764,7 +3815,7 @@ export function App(): JSX.Element {
                 </button>
               </div>
 
-              {isExpress ? null : (
+              {isExpress || datasetView === 'table' ? null : (
                 <fieldset
                   className="nv-inspector-tools"
                   aria-label="Dataset grid zoom"
