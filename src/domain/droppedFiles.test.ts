@@ -121,8 +121,12 @@ test('detached data is read from where its header says', () =>
     expect(
       await paired('b.nrrd', 'NRRD0004\ntype: uchar\n\nx\ndata file: b.raw\n'),
     ).toBeUndefined()
-    // NiiVue would ignore the skip and show the wrong voxels.
-    await expect(
-      paired('c.mhd', 'HeaderSize = 2\nElementDataFile = c.raw\n'),
-    ).rejects.toThrow('skips')
+    // NiiVue applies an NRRD skip itself, but ignores HeaderSize.
+    expect(
+      await paired('c.nhdr', 'NRRD0004\nbyte skip: 2\ndata file: c.raw\n\n'),
+    ).toEqual([0, 0, 7, 8])
+    for (const data of ['c.raw', 'LOCAL'])
+      await expect(
+        paired('c.mhd', `HeaderSize = 2\nElementDataFile = ${data}\n`),
+      ).rejects.toThrow('HeaderSize')
   }))

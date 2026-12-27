@@ -168,13 +168,17 @@ export async function readPairedData(
     let text = await header.slice(0, 65536).text()
     // An NRRD header ends at a blank line; its own data may follow.
     if (text.startsWith('NRRD')) text = text.split(/\r?\n\r?\n/, 1)[0]
+    // NiiVue ignores HeaderSize and would show the wrong voxels.
+    if (
+      /^HeaderSize\s*=\s*(?!0\s*$)\S/im.test(
+        text.split('ElementDataFile', 1)[0],
+      )
+    )
+      throw new Error(
+        `${fileName(path)} sets HeaderSize, which NeuroVue can't read yet.`,
+      )
     let name = detachedDataName(text)
     if (!name) return undefined
-    // NiiVue ignores these and would show the wrong voxels.
-    if (/^(?:(?:byte|line) ?skip:|HeaderSize\s*=)\s*(?!0\s*$)\S/im.test(text))
-      throw new Error(
-        `${fileName(path)} skips part of ${name}, which NeuroVue can't do yet.`,
-      )
     if (text.startsWith('mrtrix image')) {
       // MRtrix writes the data's byte offset after the name.
       offset = Number(name.match(/ (\d+)$/)?.[1] ?? 0)
