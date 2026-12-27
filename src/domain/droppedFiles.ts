@@ -148,11 +148,15 @@ export function detachedDataName(header: string): string | undefined {
   return name
 }
 
+/** Resolves a path to read, or throws if its opener (an agent) may not. */
+export type PathCheck = (path: string) => Promise<string>
+
 // NiiVue finds detached data only for URLs. AFNI's shares the header's name;
 // the other headers name theirs.
-async function readPairedData(
+export async function readPairedData(
   path: string,
   header: File,
+  allowed: PathCheck = async (dataPath) => dataPath,
 ): Promise<File | undefined> {
   const extension = volumeExtension(path)
   let candidates: string[]
@@ -168,7 +172,7 @@ async function readPairedData(
   } else return undefined
   for (const candidate of candidates) {
     try {
-      return await readFile(candidate)
+      return await readFile(await allowed(candidate))
     } catch {}
   }
   throw new Error(
@@ -177,17 +181,23 @@ async function readPairedData(
 }
 
 /** `path` itself if the server reads it, or a NIfTI copy in the cache. */
-export async function asNifti(path: string): Promise<string> {
-  return needsConversion(path) ? convertToNifti(path) : path
+export async function asNifti(
+  path: string,
+  allowed?: PathCheck,
+): Promise<string> {
+  return needsConversion(path) ? convertToNifti(path, allowed) : path
 }
 
 /** Converts a volume NiiVue reads to NIfTI in the cache; returns its path. */
-export async function convertToNifti(path: string): Promise<string> {
+export async function convertToNifti(
+  path: string,
+  allowed?: PathCheck,
+): Promise<string> {
   const [file, { default: NiiVue }] = await Promise.all([
     readFile(path),
     import('@niivue/niivue/webgl2'),
   ])
-  const urlImageData = await readPairedData(path, file)
+  const urlImageData = await readPairedData(path, file, allowed)
   // Never attached to a canvas: it only parses and writes.
   const nv = new NiiVue({ backend: 'webgl2' })
   await nv.loadVolumes([{ url: file, urlImageData }])

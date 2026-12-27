@@ -183,6 +183,7 @@ import {
   convertToNifti,
   needsConversion,
   onFilesDropped,
+  type PathCheck,
   planDrop,
   savePastedFile,
 } from './domain/droppedFiles'
@@ -247,7 +248,7 @@ import {
   volumeSubject,
   volumeSummary,
 } from './domain/volumeFacets'
-import { useAgentClient } from './hooks/useAgentClient'
+import { resolveAgentPath, useAgentClient } from './hooks/useAgentClient'
 import { useClipPlanes } from './hooks/useClipPlanes'
 import { useDatasetManifest } from './hooks/useDatasetManifest'
 import { useLayoutTier } from './hooks/useLayoutTier'
@@ -1136,11 +1137,12 @@ export function App(): JSX.Element {
 
   async function addOverlayFromPath(
     path: string,
+    allowed?: PathCheck,
   ): Promise<{ id: string; label: string }> {
     if (items.length === 0) {
       throw new Error('No dataset is open to overlay; call open_path first.')
     }
-    const result = await addOverlayVolumeByPath(path)
+    const result = await addOverlayVolumeByPath(path, allowed)
     // A path already registered keeps its id; a layer already shown won't reload the viewer.
     if (overlayIds.has(result.id) || result.id === atlasId) {
       return { id: result.id, label: result.label }
@@ -2146,7 +2148,7 @@ export function App(): JSX.Element {
     actions: {
       openPath: (path) =>
         untilNextViewer(async () => {
-          if (!(await openRecentEntry(path))) {
+          if (!(await openRecentEntry(path, resolveAgentPath))) {
             const last = latestStatus()
             throw new Error(
               last.tone === 'error'
@@ -2239,7 +2241,7 @@ export function App(): JSX.Element {
         if (id === shownBase?.id) return
         await untilNextViewer(async () => showVolume(id))
       },
-      addOverlay: addOverlayFromPath,
+      addOverlay: (path) => addOverlayFromPath(path, resolveAgentPath),
       listDevices: async () => ({
         devices: (await listSendTargets()).map((target) => target.name),
       }),
@@ -2351,10 +2353,13 @@ export function App(): JSX.Element {
   // A bundle must be re-verified and its view replayed, not opened as a plain
   // directory. A NiiVue document opens the same way.
   /** False when the dataset or bundle failed to open; the status line says why. */
-  async function openRecentEntry(stored: string): Promise<boolean> {
+  async function openRecentEntry(
+    stored: string,
+    allowed?: PathCheck,
+  ): Promise<boolean> {
     // The rebasing effect may not have rewritten the list yet at startup.
     const path = rebaseContainerPath(stored, cacheRoot)
-    if (needsConversion(path)) return openConvertedVolume(path)
+    if (needsConversion(path)) return openConvertedVolume(path, allowed)
     if (!isBundlePath(path) && !isDocumentPath(path)) {
       return openRecentDataset(path)
     }
@@ -2362,10 +2367,13 @@ export function App(): JSX.Element {
   }
 
   // Recents keep the original, so a reopen converts it again.
-  async function openConvertedVolume(path: string): Promise<boolean> {
+  async function openConvertedVolume(
+    path: string,
+    allowed?: PathCheck,
+  ): Promise<boolean> {
     setStatus(`Converting ${path} to NIfTI.`)
     try {
-      return await openRecentDataset(await convertToNifti(path), {
+      return await openRecentDataset(await convertToNifti(path, allowed), {
         promoteAs: path,
       })
     } catch (error) {

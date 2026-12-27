@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test'
-import { detachedDataName, needsConversion, planDrop } from './droppedFiles'
+import {
+  detachedDataName,
+  needsConversion,
+  planDrop,
+  readPairedData,
+} from './droppedFiles'
 
 test('a drop is sorted by how each file opens', () => {
   expect(
@@ -60,4 +65,32 @@ test('a detached header names a data file beside it', () => {
   expect(detachedDataName('ElementDataFile = LOCAL')).toBeUndefined()
   expect(detachedDataName('mrtrix image\nfile: . 256\nEND')).toBeUndefined()
   expect(() => detachedDataName('data file: ../other/ct.raw')).toThrow()
+})
+
+test("an agent's header cannot pull in data it may not open", async () => {
+  const reads: string[] = []
+  const scope = globalThis as { window?: unknown }
+  const before = scope.window
+  scope.window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (_command: string, { path }: { path: string }) => {
+        reads.push(path)
+        return new ArrayBuffer(8)
+      },
+    },
+  }
+  try {
+    const header = new File(['ElementDataFile = data.raw\n'], 'scan.mhd')
+    const refuse = async () => {
+      throw new Error('outside the folders agents may open')
+    }
+    await expect(
+      readPairedData('/d/scan.mhd', header, refuse),
+    ).rejects.toThrow()
+    expect(reads).toEqual([])
+    // A person's own open reads it.
+    expect((await readPairedData('/d/scan.mhd', header))?.size).toBe(8)
+  } finally {
+    scope.window = before
+  }
 })

@@ -1,7 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { ask, open } from '@tauri-apps/plugin-dialog'
 import { convertDicom, DICOM_EXTENSIONS } from './dicom'
-import { asNifti, VOLUME_DIALOG_FILTER } from './droppedFiles'
+import { asNifti, type PathCheck, VOLUME_DIALOG_FILTER } from './droppedFiles'
 import { keepPickedFile } from './openedFiles'
 
 export type Backend = 'webgl2' | 'webgpu'
@@ -477,9 +477,10 @@ export async function cropVolumeBlock(
 
 export async function addOverlayVolumeByPath(
   path: string,
+  allowed?: PathCheck,
 ): Promise<OverlayAddResult> {
   return invoke<OverlayAddResult>('add_overlay_volume_path', {
-    path: await asNifti(path),
+    path: await asNifti(path, allowed),
   })
 }
 
