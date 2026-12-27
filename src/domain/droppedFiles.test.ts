@@ -67,7 +67,11 @@ test('a detached header names a data file beside it', () => {
   expect(() => detachedDataName('data file: ../other/ct.raw')).toThrow()
 })
 
-test("an agent's header cannot pull in data it may not open", async () => {
+/** Runs `check` with every file on disk holding `bytes`; lists the reads. */
+async function withDisk(
+  bytes: number[],
+  check: (reads: string[]) => Promise<void>,
+): Promise<void> {
   const reads: string[] = []
   const scope = globalThis as { window?: unknown }
   const before = scope.window
@@ -75,11 +79,19 @@ test("an agent's header cannot pull in data it may not open", async () => {
     __TAURI_INTERNALS__: {
       invoke: async (_command: string, { path }: { path: string }) => {
         reads.push(path)
-        return new ArrayBuffer(8)
+        return new Uint8Array(bytes).buffer
       },
     },
   }
   try {
+    await check(reads)
+  } finally {
+    scope.window = before
+  }
+}
+
+test("an agent's header cannot pull in data it may not open", () =>
+  withDisk([1, 2], async (reads) => {
     const header = new File(['ElementDataFile = data.raw\n'], 'scan.mhd')
     const refuse = async () => {
       throw new Error('outside the folders agents may open')
@@ -89,8 +101,28 @@ test("an agent's header cannot pull in data it may not open", async () => {
     ).rejects.toThrow()
     expect(reads).toEqual([])
     // A person's own open reads it.
-    expect((await readPairedData('/d/scan.mhd', header))?.size).toBe(8)
-  } finally {
-    scope.window = before
-  }
-})
+    expect((await readPairedData('/d/scan.mhd', header))?.size).toBe(2)
+  }))
+
+test('detached data is read from where its header says', () =>
+  withDisk([0, 0, 7, 8], async (reads) => {
+    const paired = async (name: string, header: string) => {
+      const data = await readPairedData(`/d/${name}`, new File([header], name))
+      return data && [...new Uint8Array(await data.arrayBuffer())]
+    }
+    expect(await paired('a.mih', 'mrtrix image\nfile: a.dat 2\nEND\n')).toEqual(
+      [7, 8],
+    )
+    expect(await paired('a.nrrd', 'NRRD0004\ndata file: a.raw\n\n')).toEqual([
+      0, 0, 7, 8,
+    ])
+    expect(reads).toEqual(['/d/a.dat', '/d/a.raw'])
+    // Attached data can hold anything, even what looks like a header line.
+    expect(
+      await paired('b.nrrd', 'NRRD0004\ntype: uchar\n\nx\ndata file: b.raw\n'),
+    ).toBeUndefined()
+    // NiiVue would ignore the skip and show the wrong voxels.
+    await expect(
+      paired('c.mhd', 'HeaderSize = 2\nElementDataFile = c.raw\n'),
+    ).rejects.toThrow('skips')
+  }))

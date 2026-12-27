@@ -160,19 +160,32 @@ export async function readPairedData(
 ): Promise<File | undefined> {
   const extension = volumeExtension(path)
   let candidates: string[]
+  let offset = 0
   if (extension === 'head') {
     const base = path.replace(/\.head$/i, '')
     candidates = [`${base}.BRIK`, `${base}.BRIK.gz`]
-  } else if (['nhdr', 'mhd', 'mih'].includes(extension)) {
-    const name = detachedDataName(await header.slice(0, 65536).text())
+  } else if (['nrrd', 'nhdr', 'mha', 'mhd', 'mif', 'mih'].includes(extension)) {
+    let text = await header.slice(0, 65536).text()
+    // An NRRD header ends at a blank line; its own data may follow.
+    if (text.startsWith('NRRD')) text = text.split(/\r?\n\r?\n/, 1)[0]
+    let name = detachedDataName(text)
     if (!name) return undefined
-    const folder = path.slice(0, path.length - fileName(path).length)
-    // MRtrix writes an offset after the name.
-    candidates = [folder + name, folder + name.replace(/ \d+$/, '')]
+    // NiiVue ignores these and would show the wrong voxels.
+    if (/^(?:(?:byte|line) ?skip:|HeaderSize\s*=)\s*(?!0\s*$)\S/im.test(text))
+      throw new Error(
+        `${fileName(path)} skips part of ${name}, which NeuroVue can't do yet.`,
+      )
+    if (text.startsWith('mrtrix image')) {
+      // MRtrix writes the data's byte offset after the name.
+      offset = Number(name.match(/ (\d+)$/)?.[1] ?? 0)
+      name = name.replace(/ \d+$/, '')
+    }
+    candidates = [path.slice(0, path.length - fileName(path).length) + name]
   } else return undefined
   for (const candidate of candidates) {
     try {
-      return await readFile(await allowed(candidate))
+      const data = await readFile(await allowed(candidate))
+      return offset ? new File([data.slice(offset)], data.name) : data
     } catch {}
   }
   throw new Error(
