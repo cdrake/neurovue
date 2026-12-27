@@ -170,7 +170,7 @@ export async function isLayerFile(
     return !xml.includes('NIFTI_INTENT_POINTSET')
   }
   if (MESH_EXTENSIONS.includes(extension)) return false
-  const magic = magicOf(bytes)
+  const magic = magicOf(await unzipped(name, new Blob([bytes])))
   if (magic === SURFACE_MAGIC) return false
   if (magic === CURV_MAGIC || extension === 'mgh') return true
   throw new Error(`${name} is not a mesh NeuroVue can open.`)
@@ -375,6 +375,31 @@ export function layerDisplay(layer: SurfaceLayer, auto: SurfaceLayerAuto) {
     isTransparentBelowCalMin: auto.style !== 'curvature',
     isColorbarVisible: layer.visible && auto.style !== 'curvature',
   }
+}
+
+/** `layer` with the look an agent gave it straight in NiiVue, if any. */
+export function layerAsDrawn(
+  layer: SurfaceLayer,
+  auto: SurfaceLayerAuto,
+  drawn: {
+    opacity: number
+    colormap: string
+    calMin: number
+    calMax: number
+  },
+): SurfaceLayer {
+  const ours = layerDisplay(layer, auto)
+  const live = { ...layer }
+  if (drawn.opacity !== ours.opacity) {
+    live.visible = drawn.opacity > 0
+    live.opacity = drawn.opacity || layer.opacity
+  }
+  // Only what changed: a saved colormap or window is no longer automatic.
+  if (!('colormap' in ours)) return live
+  if (drawn.colormap !== ours.colormap) live.colormap = drawn.colormap
+  if (drawn.calMin !== ours.calMin || drawn.calMax !== ours.calMax)
+    live.window = { min: drawn.calMin, max: drawn.calMax }
+  return live
 }
 
 /** `#rrggbb` for an `<input type="color">`. */

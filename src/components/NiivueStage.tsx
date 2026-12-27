@@ -65,10 +65,12 @@ import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import { traceMaskSlice } from '../domain/maskTrace'
 import {
   autoLayer,
+  layerAsDrawn,
   layerDisplay,
   layerSource,
   type MeshLayer,
   meshSource,
+  type SurfaceLayer,
   type SurfaceLayerAuto,
 } from '../domain/meshes'
 import {
@@ -140,6 +142,8 @@ export interface StageSnapshot {
   annotations: Record<string, unknown[]>
   /** The viewer as a NiiVue document, linked by layer and mesh id. */
   document: BundleDocument | null
+  /** A surface layer with any look an agent gave it in the viewer. */
+  liveLayer: (layer: SurfaceLayer) => SurfaceLayer
   controls: Record<string, ControlValue>
   /** The live drawing's NIfTI bytes, when there is one. */
   drawing: (() => Promise<Uint8Array | null>) | null
@@ -529,7 +533,15 @@ export interface NiiVueLike {
   meshes?: Array<{
     url?: string
     positions?: Float32Array
-    layers?: Array<{ values: Float32Array; colormapLabel: unknown }>
+    layers?: Array<{
+      name?: string
+      values: Float32Array
+      colormapLabel: unknown
+      opacity: number
+      colormap: string
+      calMin: number
+      calMax: number
+    }>
   }>
   addMesh?(mesh: NiiVueMeshOptions): Promise<unknown>
   removeAllMeshes?(): Promise<void>
@@ -2954,6 +2966,21 @@ export function NiivueStage({
                 loadedMeshesRef.current.map((mesh) => mesh.id),
               )
             : null,
+        liveLayer: (layer) => {
+          const auto = surfaceAutosRef.current.get(layer.id)
+          for (const [meshIndex, mesh] of loadedMeshesRef.current.entries()) {
+            const shown = mesh.layers ?? []
+            // By identity: a change not drawn yet is newer than the viewer.
+            const index = shown.indexOf(layer)
+            if (index < 0) continue
+            const drawn = nv?.meshes?.[meshIndex]?.layers ?? []
+            const live = drawn[drawn.length - shown.length + index]
+            // An agent can add or remove layers too, which moves the indices.
+            if (auto && live?.name === layer.name)
+              return layerAsDrawn(layer, auto, live)
+          }
+          return layer
+        },
         controls: stageControlHint(stageControlsState),
         // A view still restoring has the last view's drawing on screen.
         drawing:

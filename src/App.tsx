@@ -1338,8 +1338,11 @@ export function App(): JSX.Element {
   async function capturePane(base: DesktopItem): Promise<DeckStep> {
     const snapshot = stageSnapshotRef.current?.()
     const view = composeCurrentView(base)
+    const captured = meshes.map((mesh) => ({
+      ...mesh,
+      layers: mesh.layers?.map((layer) => snapshot?.liveLayer(layer) ?? layer),
+    }))
     const drawing = await snapshot?.drawing?.()
-    const captured = meshes.map((mesh) => ({ ...mesh }))
     return {
       key: crypto.randomUUID(),
       title: '',

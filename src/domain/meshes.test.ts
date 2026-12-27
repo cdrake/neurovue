@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { autoLayer, isLayerFile, layerSource } from './meshes'
+import {
+  autoLayer,
+  isLayerFile,
+  layerAsDrawn,
+  layerDisplay,
+  layerSource,
+} from './meshes'
 
 function curvFile(values: number[], count = values.length): File {
   const view = new DataView(new ArrayBuffer(15 + 4 * values.length))
@@ -52,4 +58,33 @@ test('a compressed GIfTI is a surface when it holds points', async () => {
     )
   expect(await isLayer('NIFTI_INTENT_POINTSET')).toBe(false)
   expect(await isLayer('NIFTI_INTENT_SHAPE')).toBe(true)
+})
+
+test('a compressed FreeSurfer file with its own suffix is told by its contents', async () => {
+  const isLayer = (magic: number[]) =>
+    isLayerFile(
+      'lh.sphere.reg.gz',
+      Bun.gzipSync(new Uint8Array([...magic, 0])).buffer as ArrayBuffer,
+    )
+  expect(await isLayer([0xff, 0xff, 0xfe])).toBe(false)
+  expect(await isLayer([0xff, 0xff, 0xff])).toBe(true)
+})
+
+test('saving a layer keeps what an agent changed and leaves the rest automatic', () => {
+  const thickness = layer(curvFile([1]))
+  const auto = autoLayer(thickness.name, new Float32Array([0, 2.5]), false)
+  const drawn = {
+    colormap: auto.colormap,
+    calMin: auto.min,
+    calMax: auto.max,
+    ...layerDisplay(thickness, auto),
+  }
+  expect(layerAsDrawn(thickness, auto, drawn)).toEqual(thickness)
+  const look = { opacity: 0.25, colormap: 'hot', calMin: 1, calMax: 2 }
+  expect(layerAsDrawn(thickness, auto, { ...drawn, ...look })).toEqual({
+    ...thickness,
+    opacity: 0.25,
+    colormap: 'hot',
+    window: { min: 1, max: 2 },
+  })
 })

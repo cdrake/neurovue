@@ -134,10 +134,17 @@ const SURFACE_LAYER_EXTENSIONS: &[&str] = &[
 
 /// FreeSurfer surfaces and per-vertex maps carry any suffix (`lh.sphere.reg`,
 /// `lh.white.H`); their first bytes tell.
-fn is_freesurfer_surface(path: &Path) -> bool {
+fn is_freesurfer_surface(path: &Path, is_gz: bool) -> bool {
+    use std::io::Read;
     let mut magic = [0u8; 3];
     std::fs::File::open(path)
-        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
+        .and_then(|mut file| {
+            if is_gz {
+                flate2::read::GzDecoder::new(file).read_exact(&mut magic)
+            } else {
+                file.read_exact(&mut magic)
+            }
+        })
         .is_ok_and(|()| matches!(magic, [0xff, 0xff, 0xfe | 0xff]))
 }
 
@@ -158,7 +165,7 @@ pub fn read_mesh_bytes(path: &str) -> Result<Vec<u8>, String> {
         .unwrap_or_default();
     if !MESH_EXTENSIONS.contains(&extension.as_str())
         && !SURFACE_LAYER_EXTENSIONS.contains(&extension.as_str())
-        && !is_freesurfer_surface(&path)
+        && !is_freesurfer_surface(&path, is_gz)
     {
         return Err(format!(
             "{} is not a mesh NeuroVue can open.",
