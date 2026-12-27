@@ -148,10 +148,14 @@ function magicOf(bytes: ArrayBuffer): number {
   return bytes.byteLength < 4 ? 0 : new DataView(bytes).getUint32(0) >>> 8
 }
 
+function isZipped(name: string): boolean {
+  return name.toLowerCase().endsWith('.gz')
+}
+
 /** A `.gz` file's contents; any other file's own bytes. */
 function unzipped(name: string, file: Blob): Promise<ArrayBuffer> {
   return new Response(
-    name.toLowerCase().endsWith('.gz')
+    isZipped(name)
       ? file.stream().pipeThrough(new DecompressionStream('gzip'))
       : file,
   ).arrayBuffer()
@@ -287,18 +291,23 @@ export async function pickSurfaceFiles(
   return Array.isArray(selected) ? selected : [selected]
 }
 
-/** The mesh as NiiVue reads it: by extension, which `lh.sphere.reg` lacks. */
-export function meshSource(mesh: MeshLayer): File {
-  return MESH_EXTENSIONS.includes(extensionOf(mesh.name))
-    ? mesh.file
-    : new File([mesh.file], `${mesh.name}.white`)
+/** The mesh as NiiVue reads it: by extension, which `lh.sphere.reg` lacks, and
+ *  unzipped, which its FreeSurfer and GIfTI readers need. */
+export async function meshSource(mesh: MeshLayer): Promise<File> {
+  const isNamed = MESH_EXTENSIONS.includes(extensionOf(mesh.name))
+  if (isNamed && !isZipped(mesh.name)) return mesh.file
+  return new File(
+    [await unzipped(mesh.name, mesh.file)],
+    isNamed ? mesh.name : `${mesh.name}.white`,
+  )
 }
 
 /** The layer as NiiVue reads it. Its curv reader rescales to 0..1, so those
  *  files go in as MZ3 scalars, which keep their units (mm for thickness). */
 export async function layerSource(layer: SurfaceLayer): Promise<File> {
   const bytes = await unzipped(layer.name, layer.file)
-  if (magicOf(bytes) !== CURV_MAGIC) return layer.file
+  if (magicOf(bytes) !== CURV_MAGIC)
+    return isZipped(layer.name) ? new File([bytes], layer.name) : layer.file
   const curv = new DataView(bytes)
   const count = bytes.byteLength < 15 ? 0 : curv.getUint32(3)
   const frames = count && curv.getUint32(11)
@@ -375,6 +384,18 @@ export function layerDisplay(layer: SurfaceLayer, auto: SurfaceLayerAuto) {
     isTransparentBelowCalMin: auto.style !== 'curvature',
     isColorbarVisible: layer.visible && auto.style !== 'curvature',
   }
+}
+
+/** Where NiiVue has `shown[index]`, or -1. By name: a mesh file's own values
+ *  and layers an agent adds or removes shift the positions. */
+export function drawnIndex(
+  drawn: readonly { name?: string }[],
+  shown: readonly SurfaceLayer[],
+  index: number,
+): number {
+  const { name } = shown[index]
+  let before = shown.slice(0, index).filter((l) => l.name === name).length
+  return drawn.findIndex((l) => l.name === name && before-- === 0)
 }
 
 /** `layer` with the look an agent gave it straight in NiiVue, if any. */

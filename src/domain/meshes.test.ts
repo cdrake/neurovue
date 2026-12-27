@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test'
 import {
   autoLayer,
+  drawnIndex,
   isLayerFile,
   layerAsDrawn,
   layerDisplay,
   layerSource,
+  meshSource,
 } from './meshes'
 
 function curvFile(values: number[], count = values.length): File {
@@ -70,6 +72,21 @@ test('a compressed FreeSurfer file with its own suffix is told by its contents',
   expect(await isLayer([0xff, 0xff, 0xff])).toBe(true)
 })
 
+test('NiiVue gets compressed surfaces and layers unzipped', async () => {
+  const zipped = (name: string) =>
+    layer(new File([Bun.gzipSync('contents')], name))
+  const sphere = await meshSource({
+    ...zipped('lh.sphere.reg.gz'),
+    color: [1, 1, 1],
+  })
+  expect(sphere.name).toBe('lh.sphere.reg.gz.white')
+  expect(await sphere.text()).toBe('contents')
+  const pial = await meshSource({ ...zipped('lh.pial.gz'), color: [1, 1, 1] })
+  expect(await pial.text()).toBe('contents')
+  const annot = await layerSource(zipped('lh.aparc.annot.gz'))
+  expect(await annot.text()).toBe('contents')
+})
+
 test('saving a layer keeps what an agent changed and leaves the rest automatic', () => {
   const thickness = layer(curvFile([1]))
   const auto = autoLayer(thickness.name, new Float32Array([0, 2.5]), false)
@@ -87,4 +104,13 @@ test('saving a layer keeps what an agent changed and leaves the rest automatic',
     colormap: 'hot',
     window: { min: 1, max: 2 },
   })
+})
+
+test("an agent's layers don't shift which one is ours", () => {
+  const ours = [layer(curvFile([1])), layer(curvFile([2]))]
+  const [thickness, again] = ours
+  const drawn = [{}, thickness, again, { name: 'agent' }]
+  expect(drawnIndex(drawn, ours, 0)).toBe(1)
+  expect(drawnIndex(drawn, ours, 1)).toBe(2)
+  expect(drawnIndex([{}, { name: 'agent' }], ours, 0)).toBe(-1)
 })

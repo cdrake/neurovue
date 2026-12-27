@@ -65,6 +65,7 @@ import { interpolateMaskSlices } from '../domain/maskInterpolation'
 import { traceMaskSlice } from '../domain/maskTrace'
 import {
   autoLayer,
+  drawnIndex,
   layerAsDrawn,
   layerDisplay,
   layerSource,
@@ -2974,10 +2975,8 @@ export function NiivueStage({
             const index = shown.indexOf(layer)
             if (index < 0) continue
             const drawn = nv?.meshes?.[meshIndex]?.layers ?? []
-            const live = drawn[drawn.length - shown.length + index]
-            // An agent can add or remove layers too, which moves the indices.
-            if (auto && live?.name === layer.name)
-              return layerAsDrawn(layer, auto, live)
+            const live = drawn[drawnIndex(drawn, shown, index)]
+            if (auto && live) return layerAsDrawn(layer, auto, live)
           }
           return layer
         },
@@ -3135,7 +3134,7 @@ async function syncMeshes(
   for (const [index, mesh] of meshes.entries()) {
     try {
       await nv.addMesh?.({
-        url: meshSource(mesh),
+        url: await meshSource(mesh),
         name: mesh.name,
         ...meshDisplay(mesh),
       })
@@ -3165,11 +3164,11 @@ async function syncLayers(
 ): Promise<MeshLayer> {
   const wanted = mesh.layers ?? []
   const shown = [...(loaded.layers ?? [])]
-  // Values inside the mesh file are a NiiVue layer too, ahead of ours.
-  const offset = (nv.meshes?.[meshIndex]?.layers?.length ?? 0) - shown.length
+  const drawn = () => nv.meshes?.[meshIndex]?.layers ?? []
   for (let index = shown.length - 1; index >= 0; index--) {
     if (wanted.some((layer) => layer.id === shown[index].id)) continue
-    await nv.removeMeshLayer?.(meshIndex, offset + index)
+    const at = drawnIndex(drawn(), shown, index)
+    if (at >= 0) await nv.removeMeshLayer?.(meshIndex, at)
     autos.delete(shown[index].id)
     shown.splice(index, 1)
   }
@@ -3185,12 +3184,13 @@ async function syncLayers(
           opacity: 0,
         })
         const target = nv.meshes?.[meshIndex]
-        const values = target?.layers?.[offset + index]?.values
+        const at = drawnIndex(drawn(), [...shown, layer], index)
+        const values = drawn()[at]?.values
         if (!values) throw new Error('it has no values')
         const vertices = (target?.positions?.length ?? 0) / 3
         // NiiVue only warns about a map made for another surface.
         if (values.length < vertices || values.length % vertices !== 0) {
-          await nv.removeMeshLayer?.(meshIndex, offset + index)
+          await nv.removeMeshLayer?.(meshIndex, at)
           throw new Error(
             `it has ${values.length} values and the surface has ${vertices} vertices`,
           )
@@ -3198,7 +3198,7 @@ async function syncLayers(
         const auto = autoLayer(
           layer.name,
           values.subarray(0, vertices),
-          target?.layers?.[offset + index].colormapLabel != null,
+          drawn()[at].colormapLabel != null,
         )
         autos.set(layer.id, auto)
         added[layer.id] = auto
@@ -3211,14 +3211,11 @@ async function syncLayers(
         continue
       }
     }
-    const auto = autos.get(layer.id)
-    if (auto)
-      await nv.setMeshLayerProperty?.(
-        meshIndex,
-        offset + index,
-        layerDisplay(layer, auto),
-      )
     shown[index] = layer
+    const auto = autos.get(layer.id)
+    const at = drawnIndex(drawn(), shown, index)
+    if (auto && at >= 0)
+      await nv.setMeshLayerProperty?.(meshIndex, at, layerDisplay(layer, auto))
   }
   return { ...mesh, layers: shown }
 }
