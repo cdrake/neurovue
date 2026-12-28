@@ -6,6 +6,7 @@ import {
   type ConsoleLevel,
   read as readConsole,
 } from '../domain/consoleCapture'
+import { newLayer, type SurfaceLayer } from '../domain/meshes'
 import { setPointLabels } from '../domain/pointLabels'
 import { stageControlSurface } from '../domain/stageControlSurface'
 import type { VolumeFilterValues } from './useVolumeFilters'
@@ -36,8 +37,13 @@ export interface NeuroVueAgentActions {
   setWindowMode(mode: 'express' | 'dataset'): Promise<{ mode: string }>
   /** Adds a volume over every volume of the dataset; resolves once it shows. */
   addOverlay(path: string): Promise<{ id: string; label: string }>
-  /** Adds surfaces or tracts to the meshes shown and returns their names. */
-  addMeshes(paths: string[]): Promise<string[]>
+  /** Adds surfaces or tracts to the meshes shown and returns their names, and
+   *  why any were left out. */
+  addMeshes(paths: string[]): Promise<{ added: string[]; left: string[] }>
+  /** The id of the viewer's mesh at `index` if it is one of NeuroVue's surfaces. */
+  ownSurface(index: number, name: string | undefined): string | undefined
+  /** Paints a layer on one of them; resolves once it shows. */
+  addMeshLayer(meshId: string, layer: SurfaceLayer): Promise<void>
   /**
    * Takes shown volumes (by viewer index, or all) out of the layer stack.
    * Removing the base volume takes its overlays too and leaves the view
@@ -147,6 +153,8 @@ export function useAgentClient(options: {
           }
           return bound.handlers
         }
+        const shownIn = <K extends keyof Shown>(kind: K): Shown[K] | [] =>
+          (optionsRef.current.viewer() as Partial<Shown> | null)?.[kind] ?? []
         // Made without a view only to learn the method names; none reads
         // the view until called.
         const methods = Object.keys(coreHandlers({ view: null as never }))
@@ -175,10 +183,37 @@ export function useAgentClient(options: {
             const result = await optionsRef.current.actions.removeVolumes(
               params.all === true
                 ? 'all'
-                : volumeIndex(params.volume, optionsRef.current.viewer()),
+                : shownIndex('volume', params.volume, shownIn('volumes')),
             )
             // Read after the removal renders, not from the actions it ran with.
             return { ...result, dataset: optionsRef.current.actions.dataset() }
+          },
+          // Core add_mesh_layer paints in NiiVue alone; on NeuroVue's own
+          // surface it becomes a layer that the panel, bundles and a reloaded
+          // viewer keep.
+          add_mesh_layer: async (params) => {
+            const { mesh = 0, url, ...look } = params
+            const index = shownIndex('mesh', mesh, shownIn('meshes'))
+            const surface = optionsRef.current.actions.ownSurface(
+              index,
+              shownIn('meshes')[index]?.name,
+            )
+            if (!surface || typeof url !== 'string' || !/^https?:/i.test(url))
+              return current().add_mesh_layer(params)
+            const { layer, rest } = await fetchLayer(url, look)
+            await optionsRef.current.actions.addMeshLayer(surface, layer)
+            if (Object.keys(rest).length > 0) {
+              const layers = shownIn('meshes')[index]?.layers ?? []
+              await current().set_mesh_layer({
+                ...rest,
+                mesh: index,
+                layer: layers.map(({ name }) => name).lastIndexOf(layer.name),
+              })
+            }
+            const { meshes } = (await current().list_meshes({})) as {
+              meshes: unknown[]
+            }
+            return { mesh: meshes[index] }
           },
           // Core load_document fetches a URL into NiiVue alone. A saved
           // document is a file on this computer, so it opens as a dataset.
@@ -239,7 +274,8 @@ function neuroVueHandlers(actions: () => NeuroVueAgentActions): Handlers {
       const paths = await Promise.all(
         raw.map((path) => agentPath({ path }, 'path')),
       )
-      return { added: await actions().addMeshes(paths) }
+      const { added, left } = await actions().addMeshes(paths)
+      return left.length > 0 ? { added, left_out: left } : { added }
     },
     'neurovue.dataset': async () => actions().dataset(),
     'neurovue.filter_dataset': async (params) =>
@@ -362,20 +398,67 @@ function documentPath(url: unknown): string {
   )
 }
 
-/** A volume named by index or name, as the core tools take it. */
-function volumeIndex(volume: unknown, viewer: unknown): number {
-  if (typeof volume === 'number' && Number.isInteger(volume)) return volume
-  const volumes =
-    (viewer as { volumes?: { name?: string }[] } | null)?.volumes ?? []
-  if (typeof volume === 'string') {
-    const index = volumes.findIndex((shown) => shown.name === volume)
+/** What this file reads of the viewer. */
+interface Shown {
+  volumes: { name?: string }[]
+  meshes: { name?: string; layers?: { name?: string }[] }[]
+}
+
+/** A volume or mesh named by index or name, as the core tools take it. */
+function shownIndex(
+  kind: string,
+  wanted: unknown,
+  shown: readonly { name?: string }[],
+): number {
+  if (typeof wanted === 'number' && Number.isInteger(wanted)) return wanted
+  if (typeof wanted === 'string') {
+    const index = shown.findIndex(({ name }) => name === wanted)
     if (index >= 0) return index
   }
   throw new Error(
-    `volume is an index or a name: one of ${volumes
-      .map((shown, index) => `${index} "${shown.name}"`)
+    `${kind} is an index or a name: one of ${shown
+      .map(({ name }, index) => `${index} "${name}"`)
       .join(', ')}.`,
   )
+}
+
+/** The file at `url` as a surface layer with the look NeuroVue keeps, and the
+ *  `rest` of the look, which only NiiVue has. */
+async function fetchLayer(
+  url: string,
+  look: Record<string, unknown>,
+): Promise<{ layer: SurfaceLayer; rest: Record<string, unknown> }> {
+  const { name, colormap, opacity, ...rest } = look
+  const { cal_min: min, cal_max: max } = rest
+  const window =
+    typeof min === 'number' && typeof max === 'number'
+      ? { min, max }
+      : undefined
+  if (window && window.min > window.max)
+    throw new Error(`cal_min (${min}) must not be above cal_max (${max}).`)
+  if (window) {
+    delete rest.cal_min
+    delete rest.cal_max
+  }
+  const response = await fetch(url)
+  if (!response.ok)
+    throw new Error(
+      `The layer at ${url} could not be loaded: HTTP ${response.status}`,
+    )
+  const file = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '')
+  // The name's ending picks the reader, so a name given keeps the file's.
+  const ending = /\.[^.]+(\.gz)?$/i.exec(file)?.[0] ?? ''
+  const label =
+    typeof name !== 'string' || !name
+      ? file
+      : name.endsWith(ending)
+        ? name
+        : name + ending
+  const layer = newLayer(label, await response.arrayBuffer())
+  if (typeof colormap === 'string') layer.colormap = colormap
+  if (typeof opacity === 'number') layer.opacity = opacity
+  if (window) layer.window = window
+  return { layer, rest }
 }
 
 function stringList(

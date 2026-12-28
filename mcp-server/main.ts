@@ -338,7 +338,8 @@ const options = {
     }. ` +
     'load_volume, add_overlay and load_mesh only reach the URLs NeuroVue itself serves, not the ' +
     'internet or the disk, and what they add is dropped when NeuroVue reloads the viewer (on ' +
-    'select_volume, open_path or add_overlay_path). To compare datasets side by side, call ' +
+    'select_volume, open_path or add_overlay_path). add_mesh_layer reaches the same URLs; on a ' +
+    'surface from load_surfaces the layer stays, in the panel and in saved bundles. To compare datasets side by side, call ' +
     'open_window and drive each window by its tab id; focus_window brings one to the front so ' +
     'the person sees it, and screenshot needs that. send_to_device hands the volume shown to ' +
     "NeuroVue on the person's iPad (list_devices names the devices) so they can draw on it; " +

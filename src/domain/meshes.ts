@@ -39,6 +39,8 @@ export interface SurfaceLayerAuto {
   colormap: string
   min: number
   max: number
+  /** An annotation's own color table. */
+  table?: { labels?: string[] }
 }
 
 /** A name people know a format by, and its extensions. */
@@ -196,7 +198,7 @@ function newMesh(name: string, bytes: ArrayBuffer, index: number): MeshLayer {
   }
 }
 
-function newLayer(name: string, bytes: ArrayBuffer): SurfaceLayer {
+export function newLayer(name: string, bytes: ArrayBuffer): SurfaceLayer {
   nextLayerId += 1
   return {
     id: `layer-${nextLayerId}`,
@@ -218,11 +220,12 @@ export async function readMeshLayer(
 /**
  * Read surfaces, tracts and surface layers; returns what adds them to a list. A
  * layer goes on the mesh `targetId`, else on the last surface of its hemisphere.
+ * One with no surface to go on is left out, and `left` says why.
  */
 export async function readSurfaceFiles(
   paths: readonly string[],
   targetId?: string,
-): Promise<(meshes: readonly MeshLayer[]) => MeshLayer[]> {
+): Promise<(meshes: readonly MeshLayer[]) => PlacedSurfaces> {
   const files = await Promise.all(
     paths.map(async (path) => {
       const name = baseName(path)
@@ -234,14 +237,24 @@ export async function readSurfaceFiles(
   return (meshes) => placeSurfaceFiles(meshes, files, targetId)
 }
 
-function placeSurfaceFiles(
+export interface PlacedSurfaces {
+  meshes: MeshLayer[]
+  added: string[]
+  left: string[]
+}
+
+export function placeSurfaceFiles(
   meshes: readonly MeshLayer[],
   files: readonly { name: string; bytes: ArrayBuffer; isLayer: boolean }[],
   targetId?: string,
-): MeshLayer[] {
+): PlacedSurfaces {
   const next = [...meshes]
+  const added: string[] = []
+  const left: string[] = []
   for (const { name, bytes, isLayer } of files) {
-    if (!isLayer) next.push(newMesh(name, bytes, next.length))
+    if (isLayer) continue
+    next.push(newMesh(name, bytes, next.length))
+    added.push(name)
   }
   for (const { name, bytes, isLayer } of files) {
     if (!isLayer) continue
@@ -250,17 +263,36 @@ function placeSurfaceFiles(
       : surfaceFor(name, next)
     if (index < 0) {
       const hemisphere = hemisphereOf(name)
-      throw new Error(
+      left.push(
         `Open the ${hemisphere ? `${hemisphere} ` : ''}surface that ${name} belongs to first.`,
       )
+      continue
     }
     const mesh = next[index]
     next[index] = {
       ...mesh,
       layers: [...(mesh.layers ?? []), newLayer(name, bytes)],
     }
+    added.push(name)
   }
-  return next
+  if (added.length === 0) throw new Error(left.join(' '))
+  return { meshes: next, added, left }
+}
+
+/** Which of `loaded` to remove, last first, to leave the start of `wanted`;
+ *  null when the order differs, so they all reload. */
+export function staleMeshes(
+  loaded: readonly MeshLayer[],
+  wanted: readonly MeshLayer[],
+): number[] | null {
+  const stale: number[] = []
+  let kept = 0
+  for (const [index, mesh] of loaded.entries()) {
+    if (mesh.id === wanted[kept]?.id) kept++
+    else if (wanted.some(({ id }) => id === mesh.id)) return null
+    else stale.unshift(index)
+  }
+  return stale
 }
 
 export function isTract(mesh: MeshLayer): boolean {
@@ -326,9 +358,9 @@ export async function layerSource(layer: SurfaceLayer): Promise<File> {
 export function autoLayer(
   name: string,
   values: Float32Array,
-  isLabel: boolean,
+  table?: SurfaceLayerAuto['table'] | null,
 ): SurfaceLayerAuto {
-  if (isLabel) return { style: 'label', colormap: '', min: 0, max: 0 }
+  if (table) return { style: 'label', colormap: '', min: 0, max: 0, table }
   // Zero is the medial wall in FreeSurfer's maps, and no effect in statistics.
   const data = values.filter((value) => value !== 0 && Number.isFinite(value))
   if (data.length === 0)
@@ -368,7 +400,13 @@ export function autoLayer(
 export function layerDisplay(layer: SurfaceLayer, auto: SurfaceLayerAuto) {
   const opacity = layer.visible ? layer.opacity : 0
   // A colormap would replace the file's own label colors.
-  if (auto.style === 'label') return { opacity, isColorbarVisible: false }
+  if (auto.style === 'label')
+    return {
+      opacity,
+      isColorbarVisible: false,
+      // NiiVue's legend lists a clear layer's regions too, unless unnamed.
+      colormapLabel: opacity > 0 ? auto.table : { ...auto.table, labels: [] },
+    }
   const colormap = layer.colormap ?? auto.colormap
   const { min, max } = layer.window ?? auto
   const isThreshold = auto.style === 'threshold'

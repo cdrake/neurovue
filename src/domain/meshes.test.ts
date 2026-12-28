@@ -6,7 +6,10 @@ import {
   layerAsDrawn,
   layerDisplay,
   layerSource,
+  type MeshLayer,
   meshSource,
+  placeSurfaceFiles,
+  staleMeshes,
 } from './meshes'
 
 function curvFile(values: number[], count = values.length): File {
@@ -44,12 +47,15 @@ test('a FreeSurfer map reaches NiiVue in its own units', async () => {
 })
 
 test('a layer draws as its kind of data', () => {
-  const styleOf = (name: string, values: number[], isLabel = false) =>
-    autoLayer(name, new Float32Array(values), isLabel).style
+  const styleOf = (
+    name: string,
+    values: number[],
+    table?: { labels: string[] },
+  ) => autoLayer(name, new Float32Array(values), table).style
   expect(styleOf('lh.curv', [-0.2, 0.1])).toBe('curvature')
   expect(styleOf('lh.thickness', [0, 2.5])).toBe('window')
   expect(styleOf('lh.sig.mgh', [-3, 0, 4])).toBe('threshold')
-  expect(styleOf('lh.aparc.annot', [1, 2], true)).toBe('label')
+  expect(styleOf('lh.aparc.annot', [1, 2], { labels: [] })).toBe('label')
 })
 
 test('a compressed GIfTI is a surface when it holds points', async () => {
@@ -89,7 +95,7 @@ test('NiiVue gets compressed surfaces and layers unzipped', async () => {
 
 test('saving a layer keeps what an agent changed and leaves the rest automatic', () => {
   const thickness = layer(curvFile([1]))
-  const auto = autoLayer(thickness.name, new Float32Array([0, 2.5]), false)
+  const auto = autoLayer(thickness.name, new Float32Array([0, 2.5]))
   const drawn = {
     colormap: auto.colormap,
     calMin: auto.min,
@@ -113,4 +119,41 @@ test("an agent's layers don't shift which one is ours", () => {
   expect(drawnIndex(drawn, ours, 0)).toBe(1)
   expect(drawnIndex(drawn, ours, 1)).toBe(2)
   expect(drawnIndex([{}, { name: 'agent' }], ours, 0)).toBe(-1)
+})
+
+test('a hidden annotation leaves the legend and gets its names back when shown', () => {
+  const table = { labels: ['bankssts', 'insula'], lut: [1, 2] }
+  const annot = layer(new File([], 'lh.aparc.annot'))
+  const auto = autoLayer(annot.name, new Float32Array([1, 2]), table)
+  expect(layerDisplay({ ...annot, visible: false }, auto)).toMatchObject({
+    opacity: 0,
+    colormapLabel: { labels: [], lut: [1, 2] },
+  })
+  expect(layerDisplay(annot, auto)).toMatchObject({ colormapLabel: table })
+})
+
+test('a layer with no surface to go on does not keep the others out', () => {
+  const file = (name: string, isLayer: boolean) => ({
+    name,
+    bytes: new ArrayBuffer(4),
+    isLayer,
+  })
+  const curv = file('rh.curv', true)
+  const placed = placeSurfaceFiles(
+    [],
+    [file('lh.pial', false), file('lh.sulc', true), curv],
+  )
+  expect(placed.added).toEqual(['lh.pial', 'lh.sulc'])
+  expect(placed.meshes[0].layers).toHaveLength(1)
+  expect(placed.left).toEqual([
+    'Open the rh surface that rh.curv belongs to first.',
+  ])
+  expect(() => placeSurfaceFiles([], [curv])).toThrow('belongs to first')
+})
+
+test('only the meshes that went are removed', () => {
+  const list = (ids: string) => [...ids].map((id) => ({ id }) as MeshLayer)
+  expect(staleMeshes(list('abc'), list('bd'))).toEqual([2, 0])
+  expect(staleMeshes(list('ab'), list('abc'))).toEqual([])
+  expect(staleMeshes(list('ab'), list('ba'))).toBeNull()
 })

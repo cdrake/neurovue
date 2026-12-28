@@ -73,6 +73,7 @@ import {
   meshSource,
   type SurfaceLayer,
   type SurfaceLayerAuto,
+  staleMeshes,
 } from '../domain/meshes'
 import {
   countPaintedSlices,
@@ -532,12 +533,13 @@ export interface NiiVueLike {
   setClipPlanes?(planes: number[][]): void
   setClipPlane?(plane: number[]): void
   meshes?: Array<{
+    name?: string
     url?: string
     positions?: Float32Array
     layers?: Array<{
       name?: string
       values: Float32Array
-      colormapLabel: unknown
+      colormapLabel: SurfaceLayerAuto['table'] | null
       opacity: number
       colormap: string
       calMin: number
@@ -545,6 +547,7 @@ export interface NiiVueLike {
     }>
   }>
   addMesh?(mesh: NiiVueMeshOptions): Promise<unknown>
+  removeMesh?(meshIndex: number): Promise<void>
   removeAllMeshes?(): Promise<void>
   setMesh?(meshIndex: number, options: NiiVueMeshDisplay): Promise<void>
   addMeshLayer?(
@@ -3112,26 +3115,42 @@ function meshDisplay(mesh: MeshLayer): NiiVueMeshDisplay {
 }
 
 // Bring NiiVue's meshes in line with `meshes` and return them as loaded, their
-// layers still to sync. Adding or removing a mesh reloads them all in panel
-// order, so `nv.meshes[i]` stays `meshes[i]`; a color, opacity or visibility
-// change updates in place.
+// layers still to sync. `nv.meshes[i]` stays `meshes[i]`: only what changed is
+// removed, added or restyled, unless NiiVue's list is no longer ours (an agent
+// changed it, or a load failed), which reloads them all.
 async function syncMeshes(
   nv: NiiVueLike,
   meshes: readonly MeshLayer[],
   loaded: readonly MeshLayer[],
 ): Promise<MeshLayer[]> {
-  const isSameList =
-    meshes.length === loaded.length &&
-    meshes.every((mesh, index) => mesh.id === loaded[index].id)
-  if (isSameList) {
-    await Promise.all(
-      meshes.map((mesh, index) => nv.setMesh?.(index, meshDisplay(mesh))),
-    )
-    return [...loaded]
+  const stale = staleMeshes(loaded, meshes)
+  const isRestyle =
+    meshes.length > 0 && stale?.length === 0 && meshes.length === loaded.length
+  const drawn = nv.meshes ?? []
+  const isInStep =
+    drawn.length === loaded.length &&
+    loaded.every((mesh, index) => mesh.name === drawn[index].name)
+  const shown = [...loaded]
+  if (stale && (isRestyle || isInStep)) {
+    for (const index of stale) {
+      await nv.removeMesh?.(index)
+      shown.splice(index, 1)
+    }
+  } else {
+    if (drawn.length > 0) await nv.removeAllMeshes?.()
+    shown.length = 0
   }
-  // Ask NiiVue rather than trust `loaded`: a failed reload leaves it unsure.
-  if ((nv.meshes?.length ?? 0) > 0) await nv.removeAllMeshes?.()
-  for (const [index, mesh] of meshes.entries()) {
+  for (const [index, was] of shown.entries()) {
+    const mesh = meshes[index]
+    // NiiVue uploads a mesh again for each color it is given.
+    if (
+      mesh.color !== was.color ||
+      mesh.opacity !== was.opacity ||
+      mesh.visible !== was.visible
+    )
+      await nv.setMesh?.(index, meshDisplay(mesh))
+  }
+  for (const mesh of meshes.slice(shown.length)) {
     try {
       await nv.addMesh?.({
         url: await meshSource(mesh),
@@ -3139,7 +3158,7 @@ async function syncMeshes(
         ...meshDisplay(mesh),
       })
       // NiiVue drops `visible` when it loads a mesh, so hide it afterwards.
-      if (!mesh.visible) await nv.setMesh?.(index, meshDisplay(mesh))
+      if (!mesh.visible) await nv.setMesh?.(shown.length, meshDisplay(mesh))
     } catch (error) {
       throw new Error(
         `Couldn't display ${mesh.name}: ${
@@ -3147,8 +3166,9 @@ async function syncMeshes(
         }`,
       )
     }
+    shown.push({ ...mesh, layers: [] })
   }
-  return meshes.map((mesh) => ({ ...mesh, layers: [] }))
+  return shown
 }
 
 // Bring one mesh's layers in line and return the mesh as loaded. New layers go
@@ -3198,7 +3218,7 @@ async function syncLayers(
         const auto = autoLayer(
           layer.name,
           values.subarray(0, vertices),
-          drawn()[at].colormapLabel != null,
+          drawn()[at].colormapLabel,
         )
         autos.set(layer.id, auto)
         added[layer.id] = auto

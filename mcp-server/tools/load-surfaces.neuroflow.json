@@ -3,7 +3,7 @@
   "neuroflow": "0.1.1",
   "kind": "tool",
   "id": "org.neurovue/load-surfaces",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Adds surface meshes from this computer to the meshes a NeuroVue window shows, over its volumes or on their own: GIfTI, MZ3, OBJ, STL, PLY, VTK, FreeSurfer surfaces and the other formats NiiVue reads. FreeSurfer curvature, thickness, annotation and label files are painted on the matching surface.",
   "inputs": {
     "paths": {
@@ -24,6 +24,11 @@
     "added": {
       "type": "core:json",
       "description": "The names of the files added."
+    },
+    "left_out": {
+      "type": "core:json",
+      "description": "Why each other file was left out, when any was: its surface isn't loaded. The files in `added` are shown, so send only the missing ones again.",
+      "optional": true
     }
   },
   "extensions": {
@@ -82,7 +87,7 @@
           "match": {
             "contains": "belongs to first"
           },
-          "meaning": "A per-vertex file was given with no surface of its hemisphere loaded.",
+          "meaning": "Nothing was added: only per-vertex files were given, and no surface of their hemisphere is loaded.",
           "remedy": "Load the surface it was made for, in the same call or before it.",
           "retry": "after-fix"
         },
