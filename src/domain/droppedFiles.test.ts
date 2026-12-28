@@ -129,4 +129,13 @@ test('detached data is read from where its header says', () =>
       await expect(
         paired('c.mhd', `HeaderSize = 2\nElementDataFile = ${data}\n`),
       ).rejects.toThrow('HeaderSize')
+    // A gzipped header names its data too.
+    const zip = (header: string) => new File([Bun.gzipSync(header)], 'z.gz')
+    const image = await readPairedData(
+      '/d/z.mih.gz',
+      zip('mrtrix image\nfile: z.dat 2\nEND\n'),
+    )
+    expect(image && [...new Uint8Array(await image.arrayBuffer())]).toEqual([
+      7, 8,
+    ])
   }))

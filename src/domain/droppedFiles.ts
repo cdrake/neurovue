@@ -148,6 +148,29 @@ export function detachedDataName(header: string): string | undefined {
   return name
 }
 
+const HEADER_CHARS = 65536
+
+/** The start of a file as text, unzipped if its first bytes say gzip, as
+ *  NiiVue does. Stops there: the image behind the header can be large. */
+async function headerText(file: File): Promise<string> {
+  const [first, second] = new Uint8Array(await file.slice(0, 2).arrayBuffer())
+  if (first !== 0x1f || second !== 0x8b)
+    return file.slice(0, HEADER_CHARS).text()
+  const reader = file
+    .stream()
+    .pipeThrough(new DecompressionStream('gzip'))
+    .getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  while (text.length < HEADER_CHARS) {
+    const { done, value } = await reader.read()
+    if (done) return text
+    text += decoder.decode(value, { stream: true })
+  }
+  await reader.cancel()
+  return text.slice(0, HEADER_CHARS)
+}
+
 /** Resolves a path to read, or throws if its opener (an agent) may not. */
 export type PathCheck = (path: string) => Promise<string>
 
@@ -165,7 +188,7 @@ export async function readPairedData(
     const base = path.replace(/\.head$/i, '')
     candidates = [`${base}.BRIK`, `${base}.BRIK.gz`]
   } else if (['nrrd', 'nhdr', 'mha', 'mhd', 'mif', 'mih'].includes(extension)) {
-    let text = await header.slice(0, 65536).text()
+    let text = await headerText(header)
     // An NRRD header ends at a blank line; its own data may follow.
     if (text.startsWith('NRRD')) text = text.split(/\r?\n\r?\n/, 1)[0]
     // NiiVue ignores HeaderSize and would show the wrong voxels.
