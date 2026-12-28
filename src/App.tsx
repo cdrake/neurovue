@@ -1263,7 +1263,9 @@ export function App(): JSX.Element {
         added.length === 1
           ? `${added[0]} added.`
           : `${added.length} files added.`,
-        ...left,
+        // Only the first reason: the status bar grows with its text.
+        ...left.slice(0, 1),
+        ...(left.length > 1 ? [`${left.length - 1} more left out.`] : []),
       ].join(' '),
       left.length > 0 ? 'error' : 'success',
     )

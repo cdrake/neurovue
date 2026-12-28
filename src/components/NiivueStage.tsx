@@ -154,6 +154,8 @@ export interface StageSnapshot {
 }
 
 async function canvasThumbnail(nv: NiiVueLike | null): Promise<Blob | null> {
+  // Mid-update NiiVue can't draw, and the bundle would have no picture.
+  await nv?.whenUpdatesSettle?.()
   const image = nv?.getCanvasImage?.()
   if (!image) return null
   const full = new OffscreenCanvas(image.width, image.height)
@@ -514,6 +516,7 @@ export interface NiiVueLike {
   loadDrawing?(source: File): Promise<boolean>
   closeDrawing?(): void
   getCanvasImage?(): ImageData | null
+  whenUpdatesSettle?(): Promise<void>
   azimuth?: number
   elevation?: number
   scaleMultiplier?: number
