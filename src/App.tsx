@@ -2393,9 +2393,9 @@ export function App(): JSX.Element {
         return { removed: removed.map((layer) => layer.item.label) }
       },
       addMeshes: (paths) => showSurfaceFiles(paths),
-      ownMesh: (index, name) => {
-        const mesh = meshesRef.current[index]
-        return mesh?.name === name ? mesh : undefined
+      ownMesh: (index) => {
+        const id = stageSnapshotRef.current?.()?.meshId(index)
+        return meshesRef.current.find((mesh) => mesh.id === id)
       },
       removeMeshes: async (id) => {
         await changeMeshes(id, (current) =>

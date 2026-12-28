@@ -50,8 +50,7 @@ function setup() {
     return own.findIndex((mesh) => mesh.id === id)
   }
   const actions = {
-    ownMesh: (index: number, name?: string) =>
-      own[index]?.name === name ? own[index] : undefined,
+    ownMesh: (index: number) => own[index],
     addMeshLayer: async (id: string, layer: SurfaceLayer) =>
       change(id, (now) => [...now, layer]),
     removeMeshLayer: async (id: string, layerId: string) =>

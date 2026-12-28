@@ -48,7 +48,7 @@ export interface NeuroVueAgentActions {
    *  why any were left out. */
   addMeshes(paths: string[]): Promise<{ added: string[]; left: string[] }>
   /** The viewer's mesh at `index` if it is one of NeuroVue's. */
-  ownMesh(index: number, name: string | undefined): MeshLayer | undefined
+  ownMesh(index: number): MeshLayer | undefined
   /** Paints a layer on one of them; resolves to its mesh's index once it shows. */
   addMeshLayer(meshId: string, layer: SurfaceLayer): Promise<number>
   /** Takes a layer off; resolves to its mesh's index once it is gone. */
@@ -415,7 +415,7 @@ export function ownMeshHandlers(
     add_mesh_layer: async (params) => {
       const { mesh, url, ...look } = params
       const picked = pick(shown(), mesh, 'mesh', 0)
-      const surface = actions().ownMesh(picked, shown()[picked].name)
+      const surface = actions().ownMesh(picked)
       if (
         !surface ||
         isTract(surface) ||
@@ -445,15 +445,15 @@ export function ownMeshHandlers(
       }
       const index = pick(shown(), params.mesh, 'mesh')
       const { name } = shown()[index]
-      const own = actions().ownMesh(index, name)
+      const own = actions().ownMesh(index)
       if (!own) return core().remove_mesh(params)
       await actions().removeMeshes(own.id)
       return { removed: name, meshes: await listed() }
     },
     remove_mesh_layer: async (params) => {
       const picked = pick(shown(), params.mesh, 'mesh', 0)
-      const { name, layers: drawn = [] } = shown()[picked]
-      const own = actions().ownMesh(picked, name)
+      const { layers: drawn = [] } = shown()[picked]
+      const own = actions().ownMesh(picked)
       if (!own?.layers?.length || drawn.length === 0)
         return core().remove_mesh_layer(params)
       const removed = pick(

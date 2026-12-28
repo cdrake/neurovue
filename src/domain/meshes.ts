@@ -280,10 +280,12 @@ export function placeSurfaceFiles(
 }
 
 /** Which of `loaded` to remove, last first, to leave the start of `wanted`;
- *  null when the order differs, so they all reload. */
+ *  null when they must all reload: the order differs, or what NiiVue draws
+ *  (`drawnIds`, undefined for an agent's own) is not `loaded` any more. */
 export function staleMeshes(
   loaded: readonly MeshLayer[],
   wanted: readonly MeshLayer[],
+  drawnIds: readonly (string | undefined)[],
 ): number[] | null {
   const stale: number[] = []
   let kept = 0
@@ -292,7 +294,13 @@ export function staleMeshes(
     else if (wanted.some(({ id }) => id === mesh.id)) return null
     else stale.unshift(index)
   }
-  return stale
+  const isAdding = wanted.length > kept
+  if (kept > 0 && !isAdding && stale.length === 0) return stale
+  const isInStep =
+    loaded.every(({ id }, index) => drawnIds[index] === id) &&
+    // An agent's own meshes come after ours, where a new one of ours would go.
+    drawnIds.slice(loaded.length).every((id) => !id && !isAdding)
+  return isInStep ? stale : null
 }
 
 export function isTract(mesh: MeshLayer): boolean {

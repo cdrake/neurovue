@@ -146,6 +146,8 @@ export interface StageSnapshot {
   document: BundleDocument | null
   /** A surface layer with any look an agent gave it in the viewer. */
   liveLayer: (layer: SurfaceLayer) => SurfaceLayer
+  /** The id of the mesh NiiVue has at `index`, if NeuroVue loaded it. */
+  meshId: (index: number) => string | undefined
   /** Where NiiVue has a mesh once mesh changes are applied, or -1. */
   meshIndex: (id: string) => Promise<number>
   controls: Record<string, ControlValue>
@@ -2993,6 +2995,10 @@ export function NiivueStage({
           }
           return layer
         },
+        meshId: (index) => {
+          const mesh = nvRef.current?.meshes?.[index]
+          return mesh && ownMeshIds.get(mesh)
+        },
         meshIndex: async (id) => {
           await meshSyncRef.current
           return loadedMeshesRef.current.findIndex((mesh) => mesh.id === id)
@@ -3128,6 +3134,10 @@ function meshDisplay(mesh: MeshLayer): NiiVueMeshDisplay {
   }
 }
 
+// NeuroVue's id for each NiiVue mesh it loaded; an agent can load its own, and
+// rename any. NiiVue edits a mesh in place, so the object stays the key.
+const ownMeshIds = new WeakMap<object, string>()
+
 // Bring NiiVue's meshes in line with `meshes` and return them as loaded, their
 // layers still to sync. `nv.meshes[i]` stays `meshes[i]`: only what changed is
 // removed, added or restyled, unless NiiVue's list is no longer ours (an agent
@@ -3137,15 +3147,14 @@ async function syncMeshes(
   meshes: readonly MeshLayer[],
   loaded: readonly MeshLayer[],
 ): Promise<MeshLayer[]> {
-  const stale = staleMeshes(loaded, meshes)
-  const isRestyle =
-    meshes.length > 0 && stale?.length === 0 && meshes.length === loaded.length
   const drawn = nv.meshes ?? []
-  const isInStep =
-    drawn.length === loaded.length &&
-    loaded.every((mesh, index) => mesh.name === drawn[index].name)
+  const stale = staleMeshes(
+    loaded,
+    meshes,
+    drawn.map((mesh) => ownMeshIds.get(mesh)),
+  )
   const shown = [...loaded]
-  if (stale && (isRestyle || isInStep)) {
+  if (stale) {
     for (const index of stale) {
       await nv.removeMesh?.(index)
       shown.splice(index, 1)
@@ -3171,6 +3180,8 @@ async function syncMeshes(
         name: mesh.name,
         ...meshDisplay(mesh),
       })
+      const added = nv.meshes?.[shown.length]
+      if (added) ownMeshIds.set(added, mesh.id)
       // NiiVue drops `visible` when it loads a mesh, so hide it afterwards.
       if (!mesh.visible) await nv.setMesh?.(shown.length, meshDisplay(mesh))
     } catch (error) {
