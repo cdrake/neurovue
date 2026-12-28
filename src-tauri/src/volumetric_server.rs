@@ -3648,8 +3648,8 @@ pub(crate) fn iso8601_utc_now() -> String {
 
 const DEFAULT_MAX_VOLUMES: usize = 512;
 const MAX_PYRAMID_LEVEL: u8 = 3;
-// v6: levels of a label volume are sampled, not averaged.
-const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v6";
+// v7: levels of a label volume are sampled at each block's centre, not averaged.
+const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v7";
 // v3: previews are drawn right- and front-up, whatever the storage order.
 const PREVIEW_DISK_CACHE_NAME: &str = "preview-cache-v3";
 
@@ -4746,7 +4746,13 @@ fn build_pyramid_levels(
         let parent = cache_path.parent()?;
         fs::create_dir_all(parent).ok()?;
         let factor = pyramid_factor(level);
-        let averaged = if is_labels { 1 } else { factor };
+        // A label level takes the voxel nearest the block's centre, where
+        // reposition_nifti_grid puts it.
+        let (averaged, first) = if is_labels {
+            (1, factor / 2)
+        } else {
+            (factor, 0)
+        };
         let shape = downsampled_shape(header.shape, factor);
         let spacing = [
             header.spacing[0] * factor as f32,
@@ -4759,11 +4765,11 @@ fn build_pyramid_levels(
         let mut voxels = Vec::with_capacity(output_x.checked_mul(output_y)?.checked_mul(output_z)?);
 
         for z in 0..output_z {
-            let source_z = (z * factor).min(dim_z.saturating_sub(1));
+            let source_z = (z * factor + first).min(dim_z.saturating_sub(1));
             for y in 0..output_y {
-                let source_y = (y * factor).min(dim_y.saturating_sub(1));
+                let source_y = (y * factor + first).min(dim_y.saturating_sub(1));
                 for x in 0..output_x {
-                    let source_x = (x * factor).min(dim_x.saturating_sub(1));
+                    let source_x = (x * factor + first).min(dim_x.saturating_sub(1));
                     voxels.push(
                         average_nifti_block(
                             data, &header, source_x, source_y, source_z, averaged, dim_x, dim_y,
@@ -6470,10 +6476,14 @@ mod tests {
 
     #[test]
     fn a_freesurfer_segmentation_keeps_its_name_and_labels() {
-        let mut bytes = nifti_bytes([16, 16, 16], 10);
+        let mut bytes = nifti_bytes([64, 64, 64], 10);
         bytes[68..70].copy_from_slice(&1002_i16.to_le_bytes());
         bytes[328..338].copy_from_slice(b"freesurfer");
-        bytes[352..].iter_mut().step_by(2).for_each(|v| *v = 50);
+        // 10 only at each block's corner; its centre, where the level puts the
+        // voxel, is all 50.
+        for (index, voxel) in bytes[352..].iter_mut().enumerate() {
+            *voxel = if index % 4 == 0 { 10 } else { 50 };
+        }
         let dir = scratch_dir("labels");
         let path = dir.join("aseg.nii");
         fs::write(&path, bytes).unwrap();
@@ -6481,14 +6491,11 @@ mod tests {
         assert_eq!(volume.intent_name, "freesurfer");
 
         let locks = PyramidLocks::default();
-        let level = ensure_downsampled_nifti(&volume, 1, &locks, Some(&dir)).unwrap();
+        let level = ensure_downsampled_nifti(&volume, 2, &locks, Some(&dir)).unwrap();
         let level = decode_nifti_voxels(&level).unwrap();
-        for index in 0..8 * 8 * 8 {
-            let label = sample_nifti_value(&level.data, &level.header, index).unwrap();
-            assert!(
-                label == 10.0 || label == 50.0,
-                "{label} is not in the volume"
-            );
+        for index in 0..16 * 16 * 16 {
+            let label = sample_nifti_value(&level.data, &level.header, index);
+            assert_eq!(label, Some(50.0));
         }
         let _ = fs::remove_dir_all(dataset_cache_dir(Some(&dir)));
         let _ = fs::remove_dir_all(&dir);
