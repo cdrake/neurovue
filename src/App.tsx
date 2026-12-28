@@ -1304,6 +1304,24 @@ export function App(): JSX.Element {
     [setStatus],
   )
 
+  const handleMeshesFailed = useCallback(
+    (failed: readonly MeshLayer[], error: Error) => {
+      for (const { layers = [] } of failed)
+        for (const { id } of layers) layerWaitersRef.current.get(id)?.(error)
+    },
+    [],
+  )
+
+  // A layer that went with its surface will never be painted.
+  useEffect(() => {
+    const ids = new Set(
+      meshes.flatMap(({ layers = [] }) => layers.map(({ id }) => id)),
+    )
+    for (const [id, settle] of layerWaitersRef.current)
+      if (!ids.has(id))
+        settle(new Error('The surface was removed before its layer showed.'))
+  }, [meshes])
+
   function updateMesh(id: string, patch: Partial<MeshLayer>): void {
     setMeshes((current) =>
       current.map((mesh) => (mesh.id === id ? { ...mesh, ...patch } : mesh)),
@@ -2379,7 +2397,22 @@ export function App(): JSX.Element {
         )
         meshesRef.current = next
         setMeshes(next)
-        await painted
+        try {
+          await painted
+        } catch (error) {
+          // Reported as failed, so it must not show later or be saved.
+          setMeshes((current) =>
+            current.map((mesh) =>
+              mesh.id === meshId
+                ? {
+                    ...mesh,
+                    layers: mesh.layers?.filter(({ id }) => id !== layer.id),
+                  }
+                : mesh,
+            ),
+          )
+          throw error
+        }
       },
       listPipelines: async () => (await pipelineAgent()).list(),
       runPipeline: async (request) => (await pipelineAgent()).run(request),
@@ -3866,6 +3899,7 @@ export function App(): JSX.Element {
                       onLocationChange={setLocationReadout}
                       onResolvedWindows={handleResolvedWindows}
                       onSurfaceLayers={handleSurfaceLayers}
+                      onMeshesFailed={handleMeshesFailed}
                       onViewModeChange={setViewMode}
                       onRenderStatus={setRenderStatus}
                       onViewer={handleViewer}

@@ -9,6 +9,7 @@ import {
 import { newLayer, type SurfaceLayer } from '../domain/meshes'
 import { setPointLabels } from '../domain/pointLabels'
 import { stageControlSurface } from '../domain/stageControlSurface'
+import { safeDecodeURIComponent } from '../domain/volumeFacets'
 import type { VolumeFilterValues } from './useVolumeFilters'
 
 /** The agent server's state, as `mcp_status` and the `neurovue-mcp` event report it. */
@@ -424,7 +425,7 @@ function shownIndex(
 
 /** The file at `url` as a surface layer with the look NeuroVue keeps, and the
  *  `rest` of the look, which only NiiVue has. */
-async function fetchLayer(
+export async function fetchLayer(
   url: string,
   look: Record<string, unknown>,
 ): Promise<{ layer: SurfaceLayer; rest: Record<string, unknown> }> {
@@ -445,7 +446,9 @@ async function fetchLayer(
     throw new Error(
       `The layer at ${url} could not be loaded: HTTP ${response.status}`,
     )
-  const file = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '')
+  const file = safeDecodeURIComponent(
+    new URL(url).pathname.split('/').pop() ?? '',
+  )
   // The name's ending picks the reader, so a name given keeps the file's.
   const ending = /\.[^.]+(\.gz)?$/i.exec(file)?.[0] ?? ''
   const label =

@@ -265,6 +265,8 @@ interface NiivueStageProps {
   onResolvedWindows?: (windows: Record<string, ResolvedWindow>) => void
   /** Each surface layer's automatic look by id, or why it couldn't load. */
   onSurfaceLayers?: (loaded: Record<string, SurfaceLayerAuto | Error>) => void
+  /** These meshes, and so their layers, couldn't all be shown. */
+  onMeshesFailed?: (meshes: readonly MeshLayer[], error: Error) => void
   // Reports each loaded layer's world-space (mm) bounding box, keyed by item id,
   // so the UI can warn when an overlay doesn't share the base's space.
   onLayerExtents?: (
@@ -853,6 +855,7 @@ export function NiivueStage({
   onLocationChange,
   onResolvedWindows,
   onSurfaceLayers,
+  onMeshesFailed,
   onLayerExtents,
   onViewModeChange,
   onRenderStatus,
@@ -2374,10 +2377,12 @@ export function NiivueStage({
         loadedMeshesRef.current = []
         hasMeshErrorRef.current = true
         setIsStatusError(true)
-        setStatus(error instanceof Error ? error.message : String(error))
+        const cause = error instanceof Error ? error : new Error(String(error))
+        setStatus(cause.message)
+        onMeshesFailed?.(meshes, cause)
       }
     })
-  }, [meshes, loadedVersion, onSurfaceLayers])
+  }, [meshes, loadedVersion, onSurfaceLayers, onMeshesFailed])
 
   useEffect(() => {
     const stage = stageRef.current
