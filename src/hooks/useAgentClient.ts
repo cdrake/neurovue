@@ -325,9 +325,12 @@ function agentPath(
   params: Record<string, unknown>,
   key: string,
 ): Promise<string> {
-  return invoke<string>('agent_resolve_path', {
-    path: stringParam(params, key),
-  })
+  return resolveAgentPath(stringParam(params, key))
+}
+
+/** The same guard for a file that an agent's file names. */
+export function resolveAgentPath(path: string): Promise<string> {
+  return invoke<string>('agent_resolve_path', { path })
 }
 
 /**

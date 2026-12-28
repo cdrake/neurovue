@@ -112,6 +112,35 @@ describe('stageDeck', () => {
       views[0].pane.document.meshes?.map((linked) => linked.url ?? '') ?? [],
     )
   })
+
+  test('a surface layer keeps its file and only the look the user set', async () => {
+    const layer = {
+      id: 'layer-1',
+      name: 'lh.curv',
+      file: new File(['curv'], 'lh.curv'),
+      opacity: 0.7,
+      visible: false,
+      window: { min: 1, max: 4 },
+    }
+    const { views, parts } = await stageDeck(
+      [step('t1', null, [{ ...mesh, layers: [layer] }])],
+      async () => 'sha',
+    )
+    expect(parts.map(({ kind, id }) => [kind, id])).toEqual([
+      ['mesh', 'v1_mesh-1'],
+      ['mesh-layer', 'v1_mesh-1_layer-1'],
+    ])
+    expect(views[0].pane.document.meshes?.[0].layers).toEqual([
+      {
+        url: 'v1_mesh-1_layer-1',
+        name: 'lh.curv',
+        opacity: 0.7,
+        visible: false,
+        calMin: 1,
+        calMax: 4,
+      },
+    ])
+  })
 })
 
 describe('remapBundleView', () => {

@@ -3,6 +3,7 @@
 // drawing and meshes load only when it's shown or exported.
 
 import {
+  type BundleDocument,
   type BundleExportView,
   type BundlePane,
   type BundlePart,
@@ -142,6 +143,10 @@ export async function stageDeck(
     }
     // One at a time: a mesh can be hundreds of MB.
     const partIds = new Map<string, string>()
+    const layers = new Map<
+      string,
+      NonNullable<BundleDocument['meshes']>[number]['layers']
+    >()
     for (const mesh of await step.meshes()) {
       const id = `${prefix}_${mesh.id}`
       partIds.set(mesh.id, id)
@@ -151,6 +156,27 @@ export async function stageDeck(
         name: mesh.name,
         sha256: await stageBlob(mesh.file),
       })
+      if (!mesh.layers?.length) continue
+      const saved = []
+      for (const layer of mesh.layers) {
+        const layerId = `${id}_${layer.id}`
+        parts.push({
+          kind: 'mesh-layer',
+          id: layerId,
+          name: layer.name,
+          sha256: await stageBlob(layer.file),
+        })
+        saved.push({
+          url: layerId,
+          name: layer.name,
+          opacity: layer.opacity,
+          visible: layer.visible,
+          colormap: layer.colormap,
+          calMin: layer.window?.min,
+          calMax: layer.window?.max,
+        })
+      }
+      layers.set(mesh.id, saved)
     }
     for (const id of bundleViewVolumeIds(step.view)) volumeIds.add(id)
     // The document links each mesh by mesh id; the bundle names it by part.
@@ -158,6 +184,8 @@ export async function stageDeck(
       ...step.view.document,
       meshes: step.view.document.meshes?.map((mesh) => ({
         ...mesh,
+        // NiiVue embeds each layer's values; the part carries the file instead.
+        layers: mesh.url ? layers.get(mesh.url) : undefined,
         url: (mesh.url && partIds.get(mesh.url)) ?? mesh.url,
       })),
     }

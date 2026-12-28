@@ -3,12 +3,12 @@
   "neuroflow": "0.1.1",
   "kind": "tool",
   "id": "org.neurovue/load-surfaces",
-  "version": "1.0.0",
-  "description": "Adds surface meshes from this computer to the meshes a NeuroVue window shows, over its volumes or on their own: GIfTI, MZ3, OBJ, STL, PLY, VTK, FreeSurfer surfaces and the other formats NiiVue reads.",
+  "version": "1.2.0",
+  "description": "Adds surface meshes from this computer to the meshes a NeuroVue window shows, over its volumes or on their own: GIfTI, MZ3, OBJ, STL, PLY, VTK, FreeSurfer surfaces and the other formats NiiVue reads. FreeSurfer curvature, thickness, annotation and label files are painted on the matching surface.",
   "inputs": {
     "paths": {
       "type": "core:array<neuro:surface>",
-      "description": "Absolute paths to surface files inside an allowed data root.",
+      "description": "Absolute paths to surface files, and per-vertex files for them (lh.curv, lh.thickness, lh.aparc.annot, lh.cortex.label), inside an allowed data root. An lh. or rh. file goes on the last surface of that hemisphere, loaded before or in the same call.",
       "formats": [
         "gifti",
         "freesurfer-surface",
@@ -23,7 +23,7 @@
   "outputs": {
     "added": {
       "type": "core:json",
-      "description": "The names of the meshes added."
+      "description": "The names of the files added."
     }
   },
   "extensions": {
@@ -43,7 +43,7 @@
       ],
       "avoidWhen": [
         {
-          "when": "The files are streamlines (.trk, .tck, .trx).",
+          "when": "The files are streamlines (.trk, .tck, .trx, .tt, .niml.tract, .jcon).",
           "instead": "org.neurovue/load-tracts"
         },
         {
@@ -66,9 +66,26 @@
               "<subject_dir>/surf/rh.pial"
             ]
           }
+        },
+        {
+          "title": "Show the Desikan-Killiany parcellation on an inflated surface",
+          "inputs": {
+            "paths": [
+              "<subject_dir>/surf/lh.inflated",
+              "<subject_dir>/label/lh.aparc.annot"
+            ]
+          }
         }
       ],
       "failures": [
+        {
+          "match": {
+            "contains": "belongs to first"
+          },
+          "meaning": "A per-vertex file was given with no surface of its hemisphere loaded.",
+          "remedy": "Load the surface it was made for, in the same call or before it.",
+          "retry": "after-fix"
+        },
         {
           "match": {
             "contains": "is not a mesh NeuroVue can open"

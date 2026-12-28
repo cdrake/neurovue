@@ -20,17 +20,20 @@ const DESKTOP_ONLY_COMMANDS = new Set([
 
 export async function invoke<T>(
   command: string,
-  args: Record<string, unknown> = {},
+  args: Record<string, unknown> | Uint8Array<ArrayBuffer> = {},
 ): Promise<T> {
   if (DESKTOP_ONLY_COMMANDS.has(command)) {
     throw `${command} isn't available in the web version.`
   }
-  const body = JSON.stringify(args)
+  const isRaw = args instanceof Uint8Array
+  const body = isRaw ? args : JSON.stringify(args)
   let response: Response
   for (let attempt = 0; ; attempt++) {
     response = await fetch(`rpc/${command}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': isRaw ? 'application/octet-stream' : 'application/json',
+      },
       body,
     })
     const delay = RESTART_RETRY_DELAYS_MS[attempt]

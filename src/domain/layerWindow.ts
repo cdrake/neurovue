@@ -38,3 +38,15 @@ export function thresholdMax(
 ): number {
   return max === robustMax && min >= max ? (dataMax ?? max) : max
 }
+
+// A colormap selection of 'warm_cool' is the NiiVue idiom for signed/stat data:
+// a warm map for positive intensities paired with a cool map for negatives, so
+// the rendering diverges around zero. Everything else is a single sequential map.
+export function resolveColormap(name: string): {
+  colormap: string
+  colormapNegative: string
+} {
+  return name === 'warm_cool'
+    ? { colormap: 'warm', colormapNegative: 'cool' }
+    : { colormap: name, colormapNegative: '' }
+}

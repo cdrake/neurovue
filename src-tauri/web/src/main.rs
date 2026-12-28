@@ -18,15 +18,17 @@ mod same_user;
 
 use axum::http::HeaderValue;
 use axum::{
-    extract::{Path as UrlPath, State},
-    http::{header, StatusCode},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path as UrlPath, State},
+    http::{header, HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Response},
     routing::post,
     Json, Router,
 };
 use dataset::{
-    add_overlay, normalize_local_path, open_dataset_at_path, read_mesh_bytes, server_info,
+    add_overlay, normalize_local_path, open_dataset_at_path, read_dicom_bytes, read_mesh_bytes,
+    read_volume_bytes, save_converted_volume, server_info, split_named_bytes,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -110,6 +112,11 @@ fn run(args: Vec<String>) -> i32 {
 
     let pipelines = Arc::new(pipelines::Pipelines::default());
     let app = Router::new()
+        // A converted volume is as big as the scan, past axum's 2 MB default.
+        .route(
+            "/rpc/write_converted_volume",
+            post(write_converted_volume).layer(DefaultBodyLimit::disable()),
+        )
         .route("/rpc/:command", post(rpc))
         .with_state(WebState {
             server,
@@ -231,6 +238,26 @@ async fn rpc(
     }
 }
 
+async fn write_converted_volume(headers: HeaderMap, body: Bytes) -> Response {
+    // Like rpc's JSON: a type another site's page can't send without a preflight.
+    if headers
+        .get(header::CONTENT_TYPE)
+        .is_none_or(|kind| kind != "application/octet-stream")
+    {
+        return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+    }
+    let saved = tokio::task::spawn_blocking(move || {
+        let (name, bytes) = split_named_bytes(&body)?;
+        save_converted_volume(name, bytes)
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("rpc join error: {error}")));
+    match saved {
+        Ok(path) => Json(path).into_response(),
+        Err(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+    }
+}
+
 /// The Tauri commands the web version supports, by name; the rest reject, and
 /// the page falls back as it does in any browser.
 fn dispatch(
@@ -265,6 +292,8 @@ fn dispatch(
         "read_bundle_manifest" => json(volumetric_server::read_bundle(Path::new(&required()?))),
         "read_document_manifest" => json(volumetric_server::read_document(Path::new(&required()?))),
         "read_mesh_file" => read_mesh_bytes(&required()?).map(Reply::Bytes),
+        "read_volume_file" => read_volume_bytes(Path::new(&required()?)).map(Reply::Bytes),
+        "read_dicom_files" => read_dicom_bytes(Path::new(&required()?)).map(Reply::Bytes),
         "take_opened_files" => Ok(Reply::Json(json!([]))),
         "keep_picked_file" => Ok(Reply::Json(json!(required()?))),
         "list_dir" => list_dir(path.as_deref()),

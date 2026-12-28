@@ -252,6 +252,8 @@ struct VolumeEntry {
     shape: [u16; 3],
     spacing: [f32; 3],
     dtype: String,
+    /// "freesurfer": the voxels are codes of FreeSurfer's colour table.
+    intent_name: String,
     source_path: Option<PathBuf>,
     #[serde(skip)]
     cache_signature: Option<String>,
@@ -878,6 +880,7 @@ fn derived_volume_entry(
         shape: header.shape,
         spacing: header.spacing,
         dtype: header.dtype.clone(),
+        intent_name: header.intent_name.clone(),
         source_path: Some(output_path.to_path_buf()),
         cache_signature,
         sidecar_paths: find_json_sidecars(output_path, output_parent),
@@ -951,6 +954,7 @@ pub fn register_overlay_volume(
         shape: header.shape,
         spacing: header.spacing,
         dtype: header.dtype,
+        intent_name: header.intent_name,
         source_path: Some(overlay_path.clone()),
         cache_signature,
         sidecar_paths: find_json_sidecars(&overlay_path, overlay_root),
@@ -1071,7 +1075,7 @@ pub fn stage_bundle_part(bytes: &[u8]) -> Result<String, String> {
 /// The staged file behind `part`; refuses kinds a bundle doesn't carry and
 /// anything but a bare SHA-256, so a part can't name a path.
 fn staged_part(part: &BundlePart) -> Result<PathBuf, String> {
-    if !matches!(part.kind.as_str(), "drawing" | "mesh") {
+    if !matches!(part.kind.as_str(), "drawing" | "mesh" | "mesh-layer") {
         return Err(format!("export_bundle: unknown part kind {}", part.kind));
     }
     staged_file(&part.sha256, &part.name)
@@ -1421,10 +1425,10 @@ fn write_bundle_zip(
         let (rel, bytes) = match written.get(part.sha256.as_str()) {
             Some(copy) => copy.clone(),
             None => {
-                let dir = if part.kind == "mesh" {
-                    "meshes"
-                } else {
+                let dir = if part.kind == "drawing" {
                     "drawings"
+                } else {
+                    "meshes"
                 };
                 let rel = format!(
                     "{dir}/{}",
@@ -2912,6 +2916,7 @@ async fn desktop_manifest(
                 "shape": volume.shape,
                 "spacing": volume.spacing,
                 "dtype": volume.dtype,
+                "intentName": volume.intent_name,
                 "derivedFrom": volume.derived_from.as_deref(),
                 "derivation": volume.derivation.as_ref(),
                 "manifest": format!("{}/iiif/presentation/{}/manifest", state.base_url, encoded),
@@ -3643,8 +3648,8 @@ pub(crate) fn iso8601_utc_now() -> String {
 
 const DEFAULT_MAX_VOLUMES: usize = 512;
 const MAX_PYRAMID_LEVEL: u8 = 3;
-// v5: levels of a big-endian source keep its affine.
-const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v5";
+// v7: levels of a label volume are sampled at each block's centre, not averaged.
+const PYRAMID_CACHE_NAME: &str = "nifti-pyramid-v7";
 // v3: previews are drawn right- and front-up, whatever the storage order.
 const PREVIEW_DISK_CACHE_NAME: &str = "preview-cache-v3";
 
@@ -3672,6 +3677,8 @@ struct NiftiHeader {
     shape: [u16; 3],
     spacing: [f32; 3],
     dtype: String,
+    /// "freesurfer": the voxels are codes of FreeSurfer's colour table.
+    intent_name: String,
     little_endian: bool,
     datatype_code: i16,
     bitpix: i16,
@@ -4007,6 +4014,7 @@ fn volume_entry(path: &FsPath, root: &FsPath) -> Option<VolumeEntry> {
         shape: header.shape,
         spacing: header.spacing,
         dtype: header.dtype,
+        intent_name: header.intent_name,
         source_path: Some(path.to_path_buf()),
         cache_signature,
         sidecar_paths: find_json_sidecars(path, root),
@@ -4450,11 +4458,15 @@ fn parse_nifti_header(header: &[u8; 348]) -> Option<NiftiHeader> {
     let scl_slope = read_f32(112).unwrap_or(1.0);
     let scl_inter = read_f32(116).unwrap_or(0.0);
     let dtype = nifti_datatype_name(datatype_code).to_string();
+    let intent_name = String::from_utf8_lossy(&header[328..344])
+        .trim_end_matches('\0')
+        .to_string();
 
     Some(NiftiHeader {
         shape,
         spacing,
         dtype,
+        intent_name,
         little_endian,
         datatype_code,
         bitpix,
@@ -4726,12 +4738,21 @@ fn build_pyramid_levels(
     let dim_x = usize::from(header.shape[0]);
     let dim_y = usize::from(header.shape[1]);
     let dim_z = usize::from(header.shape[2]);
+    // NIFTI_INTENT_LABEL: the mean of two labels is a third, unrelated one.
+    let is_labels = read_i16_value(&source_header[68..70], header.little_endian) == Some(1002);
 
     for level in pending {
         let cache_path = downsampled_nifti_cache_path(volume, level, dataset_root)?;
         let parent = cache_path.parent()?;
         fs::create_dir_all(parent).ok()?;
         let factor = pyramid_factor(level);
+        // A label level takes the voxel nearest the block's centre, where
+        // reposition_nifti_grid puts it.
+        let (averaged, first) = if is_labels {
+            (1, factor / 2)
+        } else {
+            (factor, 0)
+        };
         let shape = downsampled_shape(header.shape, factor);
         let spacing = [
             header.spacing[0] * factor as f32,
@@ -4744,14 +4765,14 @@ fn build_pyramid_levels(
         let mut voxels = Vec::with_capacity(output_x.checked_mul(output_y)?.checked_mul(output_z)?);
 
         for z in 0..output_z {
-            let source_z = (z * factor).min(dim_z.saturating_sub(1));
+            let source_z = (z * factor + first).min(dim_z.saturating_sub(1));
             for y in 0..output_y {
-                let source_y = (y * factor).min(dim_y.saturating_sub(1));
+                let source_y = (y * factor + first).min(dim_y.saturating_sub(1));
                 for x in 0..output_x {
-                    let source_x = (x * factor).min(dim_x.saturating_sub(1));
+                    let source_x = (x * factor + first).min(dim_x.saturating_sub(1));
                     voxels.push(
                         average_nifti_block(
-                            data, &header, source_x, source_y, source_z, factor, dim_x, dim_y,
+                            data, &header, source_x, source_y, source_z, averaged, dim_x, dim_y,
                             dim_z,
                         )
                         .unwrap_or(0.0),
@@ -6451,6 +6472,33 @@ mod tests {
         let voxels = shape.iter().map(|dim| *dim as usize).product::<usize>();
         bytes.extend(std::iter::repeat(fill).take(voxels));
         bytes
+    }
+
+    #[test]
+    fn a_freesurfer_segmentation_keeps_its_name_and_labels() {
+        let mut bytes = nifti_bytes([64, 64, 64], 10);
+        bytes[68..70].copy_from_slice(&1002_i16.to_le_bytes());
+        bytes[328..338].copy_from_slice(b"freesurfer");
+        // 10 only at each block's corner; its centre, where the level puts the
+        // voxel, is all 50.
+        for (index, voxel) in bytes[352..].iter_mut().enumerate() {
+            *voxel = if index % 4 == 0 { 10 } else { 50 };
+        }
+        let dir = scratch_dir("labels");
+        let path = dir.join("aseg.nii");
+        fs::write(&path, bytes).unwrap();
+        let volume = volume_entry(&path, &dir).unwrap();
+        assert_eq!(volume.intent_name, "freesurfer");
+
+        let locks = PyramidLocks::default();
+        let level = ensure_downsampled_nifti(&volume, 2, &locks, Some(&dir)).unwrap();
+        let level = decode_nifti_voxels(&level).unwrap();
+        for index in 0..16 * 16 * 16 {
+            let label = sample_nifti_value(&level.data, &level.header, index);
+            assert_eq!(label, Some(50.0));
+        }
+        let _ = fs::remove_dir_all(dataset_cache_dir(Some(&dir)));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

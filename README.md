@@ -11,10 +11,15 @@ The intended split is:
 - Web viewer: OSD-style dataset browsing plus NiiVue WebGPU/WebGL rendering.
   Surface meshes (GIfTI, MZ3, OBJ, STL, FreeSurfer, …) open with File → Open
   Mesh, alone or over a volume; the host reads their bytes and NiiVue parses
-  them, so they skip the local server.
-  Dropping files on a window opens anything NiiVue reads: other volume formats
-  (MGZ, NRRD, AFNI, ...) are converted to NIfTI in the cache, meshes go over
-  the shown volume, and a window already showing a dataset opens new ones in
+  them, so they skip the local server. FreeSurfer curvature, thickness,
+  annotation and label files go on the surface of their hemisphere; Add layer
+  on a mesh takes any per-vertex file.
+  Open File, Load overlay and dropping files on a window take the other volume
+  formats NiiVue reads (MGZ, NRRD, AFNI, ...), converted to NIfTI in the cache;
+  the controls sheet (`?`) lists every type. A folder of DICOM opens the same
+  way: dcm2niix (WebAssembly, in a worker) converts each series on this device.
+  FreeSurfer segmentations (aseg, aparc+aseg) draw in FreeSurfer's label colors.
+  Dropped meshes go over the shown volume, and a window already showing a dataset opens new ones in
   a new window.
 - Tauri wrapper: native file access, session lifecycle, and app windows.
 
@@ -225,9 +230,9 @@ NiiVue repo maintains, plus NeuroVue's own:
 
 | Tool | Does |
 | --- | --- |
-| `open_path` | Opens a dataset folder, NIfTI volume or `.nvb` |
-| `add_overlay_path` | Lays a NIfTI volume over the open dataset |
-| `load_surfaces`, `load_tracts` | Add surface meshes or tracts (`.trk`, `.tck`, `.trx`) |
+| `open_path` | Opens a dataset folder, volume, `.nvb` or `.nvd` |
+| `add_overlay_path` | Lays a volume over the open dataset |
+| `load_surfaces`, `load_tracts` | Add surface meshes (and layers such as `lh.curv`) or tracts (`.trk`, `.tck`, `.trx`, `.tt`, `.niml.tract`, `.jcon`) |
 | `dataset`, `select_volume` | List the dataset's volumes and switch between them |
 | `open_window` | Opens another window and returns its tab id |
 | `focus_window` | Brings a window to the front, which `screenshot` needs |

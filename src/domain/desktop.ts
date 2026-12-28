@@ -1,5 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { ask, open } from '@tauri-apps/plugin-dialog'
+import { convertDicom, DICOM_EXTENSIONS } from './dicom'
+import { asNifti, type PathCheck, VOLUME_DIALOG_FILTER } from './droppedFiles'
 import { keepPickedFile } from './openedFiles'
 
 export type Backend = 'webgl2' | 'webgpu'
@@ -36,6 +38,8 @@ export interface DesktopItem {
   shape: [number, number, number]
   spacing: [number, number, number]
   dtype: string
+  /** 'freesurfer' marks a segmentation in FreeSurfer's label codes. */
+  intentName?: string
   manifest: string
   metadata: string
   preview: {
@@ -187,8 +191,11 @@ export interface DatasetOpenResult {
   port: number
   volumeCount: number
   datasetRoot: string
-  /** Set when a single volume was opened; datasetRoot is then its folder. */
+  /** What was opened, when datasetRoot isn't it: a single volume (datasetRoot
+   *  is its folder) or DICOM (datasetRoot is the converted copy). */
   openedFile?: string | null
+  /** What the conversion did, for the status line. */
+  note?: string
   cacheRoot: string
   bidsName?: string | null
   bidsVersion?: string | null
@@ -376,23 +383,21 @@ export async function openDatasetDirectory(): Promise<DatasetOpenResult | null> 
   return openDatasetByPath(selected)
 }
 
-export async function openVolumeFile(): Promise<DatasetOpenResult | null> {
+/** The path of the volume picked, or null when cancelled. */
+export async function pickVolumeFile(): Promise<string | null> {
   const selected = await open({
     directory: false,
     multiple: false,
-    title: 'Open NIfTI volume',
+    title: 'Open volume',
     filters: [
       {
-        name: 'NIfTI volumes',
-        extensions: ['nii', 'gz'],
+        ...VOLUME_DIALOG_FILTER,
+        extensions: [...VOLUME_DIALOG_FILTER.extensions, ...DICOM_EXTENSIONS],
       },
     ],
   })
   if (!selected || Array.isArray(selected)) return null
-  // A single file opens as a single-volume dataset (open_dataset_root accepts a
-  // NIfTI file). This is the mobile-friendly path — iOS has no folder concept in
-  // the document picker the way desktop dataset folders assume.
-  return openDatasetByPath(await keepPickedFile(selected))
+  return keepPickedFile(selected)
 }
 
 export async function openOverlayVolume(): Promise<OverlayAddResult | null> {
@@ -400,12 +405,7 @@ export async function openOverlayVolume(): Promise<OverlayAddResult | null> {
     directory: false,
     multiple: false,
     title: 'Open NeuroVue overlay volume',
-    filters: [
-      {
-        name: 'NIfTI volumes',
-        extensions: ['nii', 'gz'],
-      },
-    ],
+    filters: [VOLUME_DIALOG_FILTER],
   })
   if (!selected || Array.isArray(selected)) return null
   return addOverlayVolumeByPath(await keepPickedFile(selected))
@@ -415,11 +415,24 @@ export async function openDatasetByPath(
   path: string,
 ): Promise<DatasetOpenResult> {
   await offerFolderGrant(path)
-  const result = await invoke<DatasetOpenResult>('open_dataset_path', { path })
-  return {
-    ...result,
-    url: trimTrailingSlash(result.url),
+  try {
+    return await openNiftiDataset(path)
+  } catch (error) {
+    // Nothing the server reads there; it may be DICOM.
+    const converted = await convertDicom(path)
+    if (!converted) throw error
+    // Recents keep the original, so a reopen converts it again.
+    return {
+      ...(await openNiftiDataset(converted.folder)),
+      openedFile: path,
+      note: converted.note,
+    }
   }
+}
+
+async function openNiftiDataset(path: string): Promise<DatasetOpenResult> {
+  const result = await invoke<DatasetOpenResult>('open_dataset_path', { path })
+  return { ...result, url: trimTrailingSlash(result.url) }
 }
 
 // The Mac App Store sandbox grants a picked or dropped file alone; its JSON
@@ -464,8 +477,11 @@ export async function cropVolumeBlock(
 
 export async function addOverlayVolumeByPath(
   path: string,
+  allowed?: PathCheck,
 ): Promise<OverlayAddResult> {
-  return invoke<OverlayAddResult>('add_overlay_volume_path', { path })
+  return invoke<OverlayAddResult>('add_overlay_volume_path', {
+    path: await asNifti(path, allowed),
+  })
 }
 
 // All planes start off: 3D opens as a whole brain, and the user turns on the

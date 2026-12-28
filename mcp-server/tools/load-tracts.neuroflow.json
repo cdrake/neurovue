@@ -3,8 +3,8 @@
   "neuroflow": "0.1.1",
   "kind": "tool",
   "id": "org.neurovue/load-tracts",
-  "version": "1.0.0",
-  "description": "Adds streamline tractography from this computer (.trk, .tck, .trx) to the meshes a NeuroVue window shows, over its volumes or on their own.",
+  "version": "1.1.0",
+  "description": "Adds streamline tractography from this computer (.trk, .tck, .trx, .tt, .niml.tract, .jcon) to the meshes a NeuroVue window shows, over its volumes or on their own.",
   "inputs": {
     "paths": {
       "type": "core:array<neuro:tract>",

@@ -390,9 +390,11 @@ fn split_extension(name: &str) -> Option<(&str, &str)> {
         .map(|extension| name.split_at(name.len() - extension.len()))
 }
 
-/// `dir/name`, then `dir/stem-2.ext` and so on.
+/// `dir/name`, then `dir/stem-2.ext` and so on. Other picked types are numbered
+/// before the first dot, which keeps `.tt.gz` and `.iwi.cbor` whole.
 fn candidate_paths<'a>(dir: &'a FsPath, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
-    let (stem, extension) = split_extension(name).unwrap_or((name, ""));
+    let (stem, extension) = split_extension(name)
+        .unwrap_or_else(|| name.split_at(name.find('.').unwrap_or(name.len())));
     std::iter::once(dir.join(name))
         .chain((2..).map(move |n| dir.join(format!("{stem}-{n}{extension}"))))
 }
@@ -549,6 +551,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("T1w.nii.gz"), b"").unwrap();
         assert_eq!(unused_path(&dir, "T1w.nii.gz"), dir.join("T1w-2.nii.gz"));
+        std::fs::write(dir.join("tract.tt.gz"), b"").unwrap();
+        assert_eq!(unused_path(&dir, "tract.tt.gz"), dir.join("tract-2.tt.gz"));
         assert_eq!(
             unused_path(&dir, "anat.nvb"),
             dir.join("anat.nvb")

@@ -1,6 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { Mouse, X } from 'lucide-react'
 import { type JSX, useEffect, useRef } from 'react'
+import { CONVERTED_VOLUME_FORMATS } from '../domain/droppedFiles'
+import {
+  type FileFormat,
+  LAYER_FORMATS,
+  SURFACE_FORMATS,
+  TRACT_FORMATS,
+} from '../domain/meshes'
 import { COARSE_POINTER } from '../domain/stageControls'
 import { EXPRESS_VIEW_SHORTCUT } from '../hooks/useNativeMenu'
 
@@ -130,6 +137,58 @@ const MENU: Section = {
   ],
 }
 
+function formatRows(formats: readonly FileFormat[]): Row[] {
+  return formats.map(([name, extensions]) => [
+    name,
+    extensions.map((extension) => `.${extension}`).join(' '),
+  ])
+}
+
+const FILES: readonly Section[] = [
+  {
+    title: 'Files: volumes',
+    rows: [
+      ['NIfTI', '.nii .nii.gz'],
+      [
+        'DICOM',
+        'Open its folder; each series becomes a volume. .dcm .ima open one file',
+      ],
+      ...formatRows(CONVERTED_VOLUME_FORMATS),
+      [
+        'Header with a data file',
+        'Keep .BRIK, .raw and other data files beside their header; not on iPhone or iPad',
+      ],
+    ],
+  },
+  {
+    title: 'Files: surfaces',
+    rows: [
+      ...formatRows(SURFACE_FORMATS),
+      ['Other FreeSurfer surfaces', 'lh.sphere.reg, lh.pial.T1, …'],
+    ],
+  },
+  {
+    title: 'Files: layers on a surface',
+    rows: [
+      ...formatRows(LAYER_FORMATS),
+      ['Statistics and other maps', '.mgh .mgz .nii .gii .mz3'],
+      [
+        'To add one',
+        'Meshes: open the surface’s row, then Add layer. A dropped lh. or rh. file goes on that hemisphere',
+      ],
+    ],
+  },
+  { title: 'Files: tracts and connectomes', rows: formatRows(TRACT_FORMATS) },
+  {
+    title: 'Files: other',
+    rows: [
+      ['NeuroVue bundle', '.nvb'],
+      ['NiiVue document', '.nvd'],
+      ['Microscopy slide', 'OME-Zarr or .dzi, from a URL'],
+    ],
+  },
+]
+
 // A finger first; a hardware keyboard on an iPad still uses the rest.
 const SCAN = COARSE_POINTER ? [TOUCH, ...MOUSE_AND_KEYS] : MOUSE_AND_KEYS
 const SHARED = [
@@ -159,17 +218,24 @@ export function useControlsHelpKey(toggle: () => void): void {
   }, [])
 }
 
-/** Every mouse, touch and keyboard control in one sheet. */
+/** Every control, and every file type that opens, in one sheet. */
 export function ControlsHelp({
+  filesFirst,
   isSlide,
   open,
   onClose,
 }: {
+  /** With nothing open yet, what can be opened comes before the controls. */
+  filesFirst: boolean
   isSlide: boolean
   open: boolean
   onClose: () => void
 }): JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
+  const controls = [
+    ...(isSlide ? [SLIDE, ...SCAN] : [...SCAN, SLIDE]),
+    ...SHARED,
+  ]
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
@@ -190,7 +256,7 @@ export function ControlsHelp({
     >
       <header>
         <h2 id="nv-controls-title">
-          <Mouse size={16} aria-hidden="true" /> Controls
+          <Mouse size={16} aria-hidden="true" /> Controls and file types
         </h2>
         <button
           aria-label="Close"
@@ -204,7 +270,7 @@ export function ControlsHelp({
       <p className="nv-controls-hint">
         Viewer keys work while the pointer is over the viewer.
       </p>
-      {[...(isSlide ? [SLIDE, ...SCAN] : [...SCAN, SLIDE]), ...SHARED].map(
+      {(filesFirst ? [...FILES, ...controls] : [...controls, ...FILES]).map(
         (section) => (
           <section key={section.title}>
             <h3>{section.title}</h3>

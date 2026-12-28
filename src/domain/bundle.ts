@@ -70,6 +70,16 @@ export interface BundleDocument {
     color?: number[]
     opacity?: number
     visible?: boolean
+    /** `url` is the layer's part. An unset range or colormap is automatic. */
+    layers?: Array<{
+      url?: string
+      name?: string
+      opacity?: number
+      visible?: boolean
+      colormap?: string
+      calMin?: number
+      calMax?: number
+    }>
   }>
   [key: string]: unknown
 }
@@ -105,7 +115,7 @@ export interface BundlePane {
 /** A drawing or mesh staged for an export (see `stageBundlePart`). */
 export interface BundlePart {
   sha256: string
-  kind: 'drawing' | 'mesh'
+  kind: 'drawing' | 'mesh' | 'mesh-layer'
   id: string
   name: string
   base?: string
@@ -548,7 +558,7 @@ export interface BundleVerifyEntry {
  */
 export interface BundleResource {
   id: string
-  kind: 'volume' | 'drawing' | 'mesh' | 'slide'
+  kind: 'volume' | 'drawing' | 'mesh' | 'mesh-layer' | 'slide'
   role?: string
   /** A drawing's volume. */
   base?: string

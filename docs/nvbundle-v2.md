@@ -53,7 +53,7 @@ thumbs/<id>.png  per view; doubles as the Quick Look / share preview
 views/<id>.json  one saved view: panes, layout, sync, controls
 data/            volumes and sidecars (opened as the dataset)
 drawings/        live drawings, each over a `base` volume
-meshes/          surfaces and tracts
+meshes/          surfaces, tracts and the layers on them
 prov/            provenance.md's PROV-JSON + hash-chained log
 manifest.json
 ```
@@ -70,6 +70,7 @@ manifest.json
       "derivedFrom": [], "derivation": {}, "generatedBy": {} },
     { "id": "draw1", "kind": "drawing", "data": "drawings/draw1.nii", "base": "t1", "sha256": "…" },
     { "id": "lh", "kind": "mesh", "data": "meshes/lh.pial.gii", "sha256": "…" },
+    { "id": "lh_curv", "kind": "mesh-layer", "data": "meshes/lh.curv", "sha256": "…" },
     { "id": "slide1", "kind": "slide", "url": "https://…/wsi.ome.zarr" }  // linked, not carried
   ],
   "views": [                // ordered: the deck. v1 = one entry.
@@ -114,7 +115,8 @@ manifest.json
 - **Panes** are NVDocuments so mono owns scene serialization and migration; NeuroVue adds only
   `app`. The document is `serializeDocument({ linkData: true, format: 'json', linkUrl })` minus
   its drawing bitmap (the drawing is its own part); `linkUrl` maps each volume to its volume id
-  and each mesh to its part id, and camera keys are always saved. It holds colormaps, windows,
+  and each mesh to its part id, a mesh's `layers[]` link their files the same way (`url`, look, no
+  embedded values; no `colormap` or `calMin`/`calMax` means automatic), and camera keys are always saved. It holds colormaps, windows,
   opacities, legend toggles (`hiddenLabels`), camera and mesh looks. NeuroVue still loads the
   volumes itself (its pyramid and voxel ceiling), reading those back rather than calling
   `loadDocument`. The crosshair stays in `app` in mm (the document's is a fraction). Tracts embed
