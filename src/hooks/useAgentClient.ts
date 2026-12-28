@@ -1,4 +1,4 @@
-import type { Handlers, NiiVueHost } from '@niivue/nv-mcp/browser'
+import type { Handlers, NiiVueHost, pickIndex } from '@niivue/nv-mcp/browser'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
@@ -6,7 +6,13 @@ import {
   type ConsoleLevel,
   read as readConsole,
 } from '../domain/consoleCapture'
-import { newLayer, type SurfaceLayer } from '../domain/meshes'
+import {
+  drawnIndex,
+  isTract,
+  type MeshLayer,
+  newLayer,
+  type SurfaceLayer,
+} from '../domain/meshes'
 import { setPointLabels } from '../domain/pointLabels'
 import { stageControlSurface } from '../domain/stageControlSurface'
 import { safeDecodeURIComponent } from '../domain/volumeFacets'
@@ -41,10 +47,14 @@ export interface NeuroVueAgentActions {
   /** Adds surfaces or tracts to the meshes shown and returns their names, and
    *  why any were left out. */
   addMeshes(paths: string[]): Promise<{ added: string[]; left: string[] }>
-  /** The id of the viewer's mesh at `index` if it is one of NeuroVue's surfaces. */
-  ownSurface(index: number, name: string | undefined): string | undefined
-  /** Paints a layer on one of them; resolves once it shows. */
-  addMeshLayer(meshId: string, layer: SurfaceLayer): Promise<void>
+  /** The viewer's mesh at `index` if it is one of NeuroVue's. */
+  ownMesh(index: number, name: string | undefined): MeshLayer | undefined
+  /** Paints a layer on one of them; resolves to its mesh's index once it shows. */
+  addMeshLayer(meshId: string, layer: SurfaceLayer): Promise<number>
+  /** Takes a layer off; resolves to its mesh's index once it is gone. */
+  removeMeshLayer(meshId: string, layerId: string): Promise<number>
+  /** Resolves once they are gone from the viewer. */
+  removeMeshes(id: string | 'all'): Promise<void>
   /**
    * Takes shown volumes (by viewer index, or all) out of the layer stack.
    * Removing the base volume takes its overlays too and leaves the view
@@ -129,7 +139,7 @@ export function useAgentClient(options: {
     let cancelled = false
     // Loaded only once agents are allowed, keeping it out of the startup path.
     void import('@niivue/nv-mcp/browser').then(
-      ({ AgentClient, coreHandlers, sceneState }) => {
+      ({ AgentClient, coreHandlers, pickIndex, sceneState }) => {
         if (cancelled) return
         // The core handlers keep the view they are made with, and NiivueStage
         // makes a new one on every layer change, so each call goes to
@@ -184,38 +194,17 @@ export function useAgentClient(options: {
             const result = await optionsRef.current.actions.removeVolumes(
               params.all === true
                 ? 'all'
-                : shownIndex('volume', params.volume, shownIn('volumes')),
+                : pickIndex(shownIn('volumes'), params.volume, 'volume'),
             )
             // Read after the removal renders, not from the actions it ran with.
             return { ...result, dataset: optionsRef.current.actions.dataset() }
           },
-          // Core add_mesh_layer paints in NiiVue alone; on NeuroVue's own
-          // surface it becomes a layer that the panel, bundles and a reloaded
-          // viewer keep.
-          add_mesh_layer: async (params) => {
-            const { mesh = 0, url, ...look } = params
-            const index = shownIndex('mesh', mesh, shownIn('meshes'))
-            const surface = optionsRef.current.actions.ownSurface(
-              index,
-              shownIn('meshes')[index]?.name,
-            )
-            if (!surface || typeof url !== 'string' || !/^https?:/i.test(url))
-              return current().add_mesh_layer(params)
-            const { layer, rest } = await fetchLayer(url, look)
-            await optionsRef.current.actions.addMeshLayer(surface, layer)
-            if (Object.keys(rest).length > 0) {
-              const layers = shownIn('meshes')[index]?.layers ?? []
-              await current().set_mesh_layer({
-                ...rest,
-                mesh: index,
-                layer: layers.map(({ name }) => name).lastIndexOf(layer.name),
-              })
-            }
-            const { meshes } = (await current().list_meshes({})) as {
-              meshes: unknown[]
-            }
-            return { mesh: meshes[index] }
-          },
+          ...ownMeshHandlers(
+            pickIndex,
+            current,
+            () => shownIn('meshes'),
+            () => optionsRef.current.actions,
+          ),
           // Core load_document fetches a URL into NiiVue alone. A saved
           // document is a file on this computer, so it opens as a dataset.
           load_document: async (params) => {
@@ -405,22 +394,82 @@ interface Shown {
   meshes: { name?: string; layers?: { name?: string }[] }[]
 }
 
-/** A volume or mesh named by index or name, as the core tools take it. */
-function shownIndex(
-  kind: string,
-  wanted: unknown,
-  shown: readonly { name?: string }[],
-): number {
-  if (typeof wanted === 'number' && Number.isInteger(wanted)) return wanted
-  if (typeof wanted === 'string') {
-    const index = shown.findIndex(({ name }) => name === wanted)
-    if (index >= 0) return index
+/**
+ * Core's mesh tools change NiiVue alone. On NeuroVue's own meshes these change
+ * its list too, which the panel, bundles and a reloaded viewer go by.
+ */
+export function ownMeshHandlers(
+  pick: typeof pickIndex,
+  core: () => Handlers,
+  shown: () => Shown['meshes'],
+  actions: () => Pick<
+    NeuroVueAgentActions,
+    'ownMesh' | 'addMeshLayer' | 'removeMeshes' | 'removeMeshLayer'
+  >,
+): Handlers {
+  const listed = async () =>
+    shown().length === 0
+      ? []
+      : ((await core().list_meshes({})) as { meshes: unknown[] }).meshes
+  return {
+    add_mesh_layer: async (params) => {
+      const { mesh, url, ...look } = params
+      const picked = pick(shown(), mesh, 'mesh', 0)
+      const surface = actions().ownMesh(picked, shown()[picked].name)
+      if (
+        !surface ||
+        isTract(surface) ||
+        typeof url !== 'string' ||
+        !/^https?:/i.test(url)
+      )
+        return core().add_mesh_layer(params)
+      const { layer, rest } = await fetchLayer(url, look)
+      // Meshes may have come or gone while it loaded.
+      const index = await actions().addMeshLayer(surface.id, layer)
+      if (Object.keys(rest).length > 0) {
+        const layers = shown()[index]?.layers ?? []
+        await core().set_mesh_layer({
+          ...rest,
+          mesh: index,
+          layer: layers.map(({ name }) => name).lastIndexOf(layer.name),
+        })
+      }
+      return { mesh: (await listed())[index] }
+    },
+    remove_mesh: async (params) => {
+      if (params.all === true) {
+        await actions().removeMeshes('all')
+        // Any left are the agent's own.
+        if (shown().length > 0) await core().remove_mesh(params)
+        return { meshes: [] }
+      }
+      const index = pick(shown(), params.mesh, 'mesh')
+      const { name } = shown()[index]
+      const own = actions().ownMesh(index, name)
+      if (!own) return core().remove_mesh(params)
+      await actions().removeMeshes(own.id)
+      return { removed: name, meshes: await listed() }
+    },
+    remove_mesh_layer: async (params) => {
+      const picked = pick(shown(), params.mesh, 'mesh', 0)
+      const { name, layers: drawn = [] } = shown()[picked]
+      const own = actions().ownMesh(picked, name)
+      if (!own?.layers?.length || drawn.length === 0)
+        return core().remove_mesh_layer(params)
+      const removed = pick(
+        drawn,
+        params.layer,
+        'layer',
+        drawn.length === 1 ? 0 : undefined,
+      )
+      const layer = own.layers.find(
+        (_, at, layers) => drawnIndex(drawn, layers, at) === removed,
+      )
+      if (!layer) return core().remove_mesh_layer(params)
+      const index = await actions().removeMeshLayer(own.id, layer.id)
+      return { mesh: (await listed())[index], removed }
+    },
   }
-  throw new Error(
-    `${kind} is an index or a name: one of ${shown
-      .map(({ name }, index) => `${index} "${name}"`)
-      .join(', ')}.`,
-  )
 }
 
 /** The file at `url` as a surface layer with the look NeuroVue keeps, and the

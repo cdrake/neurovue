@@ -146,6 +146,8 @@ export interface StageSnapshot {
   document: BundleDocument | null
   /** A surface layer with any look an agent gave it in the viewer. */
   liveLayer: (layer: SurfaceLayer) => SurfaceLayer
+  /** Where NiiVue has a mesh once mesh changes are applied, or -1. */
+  meshIndex: (id: string) => Promise<number>
   controls: Record<string, ControlValue>
   /** The live drawing's NIfTI bytes, when there is one. */
   drawing: (() => Promise<Uint8Array | null>) | null
@@ -2990,6 +2992,10 @@ export function NiivueStage({
             if (auto && live) return layerAsDrawn(layer, auto, live)
           }
           return layer
+        },
+        meshIndex: async (id) => {
+          await meshSyncRef.current
+          return loadedMeshesRef.current.findIndex((mesh) => mesh.id === id)
         },
         controls: stageControlHint(stageControlsState),
         // A view still restoring has the last view's drawing on screen.

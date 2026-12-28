@@ -69,6 +69,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import neurovueIconUrl from '../src-tauri/icons/neurovue-icon.svg?url'
 import { Acknowledgements } from './components/Acknowledgements'
 import { AgentSetupHelp } from './components/AgentSetupHelp'
@@ -1312,10 +1313,14 @@ export function App(): JSX.Element {
     [],
   )
 
-  // A layer that went with its surface will never be painted.
+  // A layer that went with its surface will never be painted. The ref, because
+  // an agent may have added a layer since the render this effect belongs to.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: meshes is the trigger, not the value read.
   useEffect(() => {
     const ids = new Set(
-      meshes.flatMap(({ layers = [] }) => layers.map(({ id }) => id)),
+      meshesRef.current.flatMap(({ layers = [] }) =>
+        layers.map(({ id }) => id),
+      ),
     )
     for (const [id, settle] of layerWaitersRef.current)
       if (!ids.has(id))
@@ -1327,6 +1332,24 @@ export function App(): JSX.Element {
       current.map((mesh) => (mesh.id === id ? { ...mesh, ...patch } : mesh)),
     )
   }
+
+  /** Changes the meshes; resolves to where the viewer then has `id`, or -1. */
+  async function changeMeshes(
+    id: string,
+    change: (current: MeshLayer[]) => MeshLayer[],
+  ): Promise<number> {
+    // Flushed, so the viewer's update is queued before it is waited for.
+    flushSync(() => setMeshes(change))
+    return (await stageSnapshotRef.current?.()?.meshIndex(id)) ?? -1
+  }
+
+  const withoutLayer =
+    (meshId: string, layerId: string) => (current: MeshLayer[]) =>
+      current.map((mesh) =>
+        mesh.id === meshId
+          ? { ...mesh, layers: mesh.layers?.filter(({ id }) => id !== layerId) }
+          : mesh,
+      )
 
   function removeMesh(id: string): void {
     setMeshes((current) => current.filter((mesh) => mesh.id !== id))
@@ -2370,10 +2393,17 @@ export function App(): JSX.Element {
         return { removed: removed.map((layer) => layer.item.label) }
       },
       addMeshes: (paths) => showSurfaceFiles(paths),
-      ownSurface: (index, name) => {
+      ownMesh: (index, name) => {
         const mesh = meshesRef.current[index]
-        return mesh?.name === name && !isTract(mesh) ? mesh.id : undefined
+        return mesh?.name === name ? mesh : undefined
       },
+      removeMeshes: async (id) => {
+        await changeMeshes(id, (current) =>
+          id === 'all' ? [] : current.filter((mesh) => mesh.id !== id),
+        )
+      },
+      removeMeshLayer: (meshId, layerId) =>
+        changeMeshes(meshId, withoutLayer(meshId, layerId)),
       addMeshLayer: async (meshId, layer) => {
         if (!meshesRef.current.some(({ id }) => id === meshId))
           throw new Error(`The surface for ${layer.name} was removed.`)
@@ -2401,18 +2431,13 @@ export function App(): JSX.Element {
           await painted
         } catch (error) {
           // Reported as failed, so it must not show later or be saved.
-          setMeshes((current) =>
-            current.map((mesh) =>
-              mesh.id === meshId
-                ? {
-                    ...mesh,
-                    layers: mesh.layers?.filter(({ id }) => id !== layer.id),
-                  }
-                : mesh,
-            ),
-          )
+          setMeshes(withoutLayer(meshId, layer.id))
           throw error
         }
+        const index = await stageSnapshotRef.current?.()?.meshIndex(meshId)
+        if (index === undefined || index < 0)
+          throw new Error(`The surface for ${layer.name} was removed.`)
+        return index
       },
       listPipelines: async () => (await pipelineAgent()).list(),
       runPipeline: async (request) => (await pipelineAgent()).run(request),
