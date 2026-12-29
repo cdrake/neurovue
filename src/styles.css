@@ -3917,7 +3917,7 @@ button {
   /* Above the colorbar; the other corners hold the title, the viewer's own
      toolbar, the view switch and the orientation cube. */
   right: 14px;
-  bottom: 52px;
+  bottom: max(52px, var(--colorbar-top, 0px) + 8px);
   z-index: 5;
   display: inline-flex;
   align-items: center;
@@ -4062,6 +4062,10 @@ button {
   [role="menuitem"],
   [role="tab"] {
     min-height: 44px;
+  }
+  /* Grows around its select, which would otherwise spill out of it. */
+  .nv-select {
+    height: auto;
   }
   .nv-tool-button,
   .nv-welcome-recent-remove {

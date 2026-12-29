@@ -358,6 +358,9 @@ export class StageControls implements OverlayRenderer {
   private host: UIKitHost | null = null
   /** Where the tools at the top end, for a panel placed under them. */
   toolsBottom = 0
+  /** Where the bottom controls end: how far NiiVue's colorbars reach up. */
+  colorbarTop = 0
+  private countColorbars = () => 1
 
   constructor(font: UIKitFont) {
     this.buttons = new UIKitButtonOverlay(font, {
@@ -388,13 +391,17 @@ export class StageControls implements OverlayRenderer {
 
   /**
    * Draw through `register` (NiiVue's registerOverlayRenderer) and take the
-   * host canvas's pointer and key events. Returns the detach function.
+   * host canvas's pointer and key events. `countColorbars` says how many bars
+   * NiiVue draws, which the bottom controls sit above. Returns the detach
+   * function.
    */
   attach(
     host: UIKitHost,
     register: (renderer: OverlayRenderer) => () => void,
+    countColorbars = this.countColorbars,
   ): () => void {
     this.host = host
+    this.countColorbars = countColorbars
     const unregister = register(this)
     const unwire = this.controls.attach(host)
     // Let an agent's list_controls / set_control reach these same controls.
@@ -459,7 +466,7 @@ export class StageControls implements OverlayRenderer {
     if (!state) return
     const width = frame.bounds.width / frame.dpr
     const height = frame.bounds.height / frame.dpr
-    const signature = `${width}x${height}x${frame.dpr}|${this.stateSignature}`
+    const signature = `${width}x${height}x${frame.dpr}|${this.countColorbars()}|${this.stateSignature}`
     if (signature !== this.layoutSignature) {
       this.layoutSignature = signature
       this.layout(state, width, height, frame)
@@ -871,7 +878,9 @@ export class StageControls implements OverlayRenderer {
       frame.bounds.width,
       frame.bounds.height,
       frame.dpr,
+      this.countColorbars(),
     )
+    this.colorbarTop = clearance.colorbar
     const { slice } = state
     if (slice) {
       const max = slice.max
@@ -1239,21 +1248,29 @@ export class StageControls implements OverlayRenderer {
  * How far NiiVue's colorbar reaches up from the bottom, and how wide its
  * orientation cube is, in CSS pixels, so the bottom controls stay clear of
  * both. NiiVue exposes neither, so this mirrors its layout math:
- * colorbarTotalHeight (packages/niivue/src/view/NVColorbar.ts, one row, as
- * only the base layer shows a colorbar; default margin 20 and heightRatio 1.2,
- * font from estimateFontSize in NVUILayout.ts) and orientCubePosition
- * (NVUILayout.ts: size 5% of the tile, centred 1.8 sizes in). Width and height
- * are device pixels.
+ * colorbarTotalHeight (packages/niivue/src/view/NVColorbar.ts: default margin
+ * 20, heightRatio 1.2 and gap 16, one more bar a row per 42 bar heights of
+ * width; font the larger of calculateFontSizePx in NVFont.ts, at the default
+ * size and scale, and estimateFontSize in NVUILayout.ts, which ignores the
+ * density) and orientCubePosition (NVUILayout.ts: size 5% of the tile, centred
+ * 1.8 sizes in). Width and height are device pixels.
  */
 export function overlayClearance(
   width: number,
   height: number,
   density: number,
+  colorbars: number,
 ): { colorbar: number; cube: number } {
-  const fontSize = 13 * Math.max((width * height) / (800 * 600), 1) ** 0.4
+  const fontAt = (scale: number) =>
+    13 * scale * Math.max((width * height) / scale ** 2 / (800 * 600), 1) ** 0.4
+  const fontSize = Math.max(fontAt(density), fontAt(1))
+  const barHeight = Math.ceil(1.2 * fontSize)
+  const columns = Math.floor(width / barHeight / 42) + 1
+  const rows = Math.max(1, Math.ceil(colorbars / columns))
   const colorbar =
     20 +
-    Math.ceil(1.2 * fontSize) +
+    rows * barHeight +
+    (rows - 1) * 16 +
     Math.ceil(0.7 * fontSize + Math.max(1, 0.1 * fontSize))
   const cubeEdge = 2.8 * 0.05 * Math.min(width, height - colorbar)
   return {

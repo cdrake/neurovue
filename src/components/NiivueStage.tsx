@@ -535,6 +535,7 @@ export interface NiiVueLike {
   // VOLUME_RENDER_MODE: 0 composite, 1 maximum-intensity projection, 2 slices, 3 cinematic.
   volumeRenderMode?: number
   model?: {
+    collectColorbars?(): unknown[]
     scene?: {
       scaleMultiplier?: number
     }
@@ -1104,13 +1105,28 @@ export function NiivueStage({
             magnifierRef.current = lens
             // The stage's controls go last, so they draw over everything.
             stageControls = new StageControls(font)
+            let colorbarTop = 0
             detachStageControls = stageControls.attach(
               {
                 canvas: nv.canvas ?? null,
                 clientToCanvas: (x, y) => clientToCanvas.call(nv, x, y),
                 drawScene: () => nv.drawScene(),
               },
-              (renderer) => register.call(nv, renderer),
+              (renderer) =>
+                register.call(nv, {
+                  drawOverlay: (frame) => {
+                    renderer.drawOverlay(frame)
+                    // The wheel badge beside the stage sits above the bars.
+                    const top = stageControls?.colorbarTop ?? 0
+                    if (top === colorbarTop) return
+                    colorbarTop = top
+                    stageRef.current?.parentElement?.style.setProperty(
+                      '--colorbar-top',
+                      `${top}px`,
+                    )
+                  },
+                }),
+              () => nv.model?.collectColorbars?.().length ?? 1,
             )
             stageControlsRef.current = stageControls
             if (isPresentingRef.current) stageControls.setToolsHidden(true)
