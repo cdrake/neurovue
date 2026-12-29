@@ -1250,9 +1250,10 @@ export class StageControls implements OverlayRenderer {
  * both. NiiVue exposes neither, so this mirrors its layout math:
  * colorbarTotalHeight (packages/niivue/src/view/NVColorbar.ts: default margin
  * 20, heightRatio 1.2 and gap 16, one more bar a row per 42 bar heights of
- * width; font from estimateFontSize in NVUILayout.ts) and orientCubePosition
- * (NVUILayout.ts: size 5% of the tile, centred 1.8 sizes in). Width and height
- * are device pixels.
+ * width; font the larger of calculateFontSizePx in NVFont.ts, at the default
+ * size and scale, and estimateFontSize in NVUILayout.ts, which ignores the
+ * density) and orientCubePosition (NVUILayout.ts: size 5% of the tile, centred
+ * 1.8 sizes in). Width and height are device pixels.
  */
 export function overlayClearance(
   width: number,
@@ -1260,7 +1261,9 @@ export function overlayClearance(
   density: number,
   colorbars: number,
 ): { colorbar: number; cube: number } {
-  const fontSize = 13 * Math.max((width * height) / (800 * 600), 1) ** 0.4
+  const fontAt = (scale: number) =>
+    13 * scale * Math.max((width * height) / scale ** 2 / (800 * 600), 1) ** 0.4
+  const fontSize = Math.max(fontAt(density), fontAt(1))
   const barHeight = Math.ceil(1.2 * fontSize)
   const columns = Math.floor(width / barHeight / 42) + 1
   const rows = Math.max(1, Math.ceil(colorbars / columns))

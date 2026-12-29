@@ -9,9 +9,8 @@ globalThis.matchMedia = ((query: string) =>
 // Imported after: COARSE_POINTER is read at load. Its own copy, since another
 // test file may have loaded the module with a fine pointer.
 const coarseModule = './stageControls?coarse'
-const { StageControls, TappableSliderOverlay } = (await import(
-  coarseModule
-)) as typeof import('./stageControls')
+const { overlayClearance, StageControls, TappableSliderOverlay } =
+  (await import(coarseModule)) as typeof import('./stageControls')
 
 type Spec = {
   x: number
@@ -493,4 +492,6 @@ test('stacked colorbars push the slice sliders up, side by side ones do not', ()
     20,
   )
   expect(slidersTop(850, 740, 2)).toBe(slidersTop(850, 740, 1))
+  // A short, narrow Retina pane, where NiiVue's bars reach up 61 px.
+  expect(overlayClearance(1200, 780, 2, 2).colorbar).toBe(61)
 })
