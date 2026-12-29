@@ -26,16 +26,29 @@ function setup() {
   const view = {
     meshes: [] as { name: string; layers: Record<string, unknown>[] }[],
     drawScene() {},
+    async addMesh({ name }: { name: string }) {
+      if (name === 'bad') throw new Error('unreadable')
+      view.meshes = [...view.meshes, { name, layers: [] }]
+    },
+    async removeMesh(index: number) {
+      view.meshes = view.meshes.filter((_, at) => at !== index)
+    },
     async setMeshLayerProperty(mesh: number, layer: number, look: object) {
       Object.assign(view.meshes[mesh].layers[layer], look)
     },
   }
   const show = (next: MeshLayer[]) => {
+    const agents = view.meshes.filter(
+      ({ name }) => !own.some((mesh) => mesh.name === name),
+    )
     own = next
-    view.meshes = own.map(({ name, layers = [] }) => ({
-      name,
-      layers: layers.map((layer) => ({ name: layer.name, id: layer.id })),
-    }))
+    view.meshes = [
+      ...own.map(({ name, layers = [] }) => ({
+        name,
+        layers: layers.map((layer) => ({ name: layer.name, id: layer.id })),
+      })),
+      ...agents,
+    ]
   }
   show(own)
   const change = (
@@ -82,4 +95,29 @@ test('a look follows its surface when another goes while the layer loads', async
   await handlers.remove_mesh({ mesh: 0 })
   expect(await adding).toMatchObject({ mesh: { index: 0, name: 'rh.pial' } })
   expect(view.meshes[0].layers[0].isColormapInverted).toBe(true)
+})
+
+test("load_mesh with replace takes NeuroVue's surfaces off its list once it loads", async () => {
+  const { handlers, own, view } = setup()
+  const replace = true
+  await expect(
+    handlers.load_mesh({ url, name: 'bad', replace }),
+  ).rejects.toThrow()
+  expect(own()).toHaveLength(2)
+  await handlers.load_mesh({ url, name: 'new' })
+  expect(own()).toHaveLength(2)
+  await handlers.load_mesh({ url, name: 'newer', replace })
+  expect(own()).toEqual([])
+  expect(view.meshes.map(({ name }) => name)).toEqual(['newer'])
+})
+
+test('a list of labels is kept as one layer, even a list of one', async () => {
+  const { handlers, own } = setup()
+  const label = 'http://127.0.0.1/lh.BA1.label'
+  await handlers.add_mesh_layer({ mesh: 0, url: [label] })
+  const [layer] = own()[0].layers ?? []
+  expect(layer.name).toBe('labels')
+  expect((layer.file as File[]).map(({ name }) => name)).toEqual([
+    'lh.BA1.label',
+  ])
 })

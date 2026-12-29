@@ -113,6 +113,45 @@ describe('stageDeck', () => {
     )
   })
 
+  test('a layer made from a list of labels comes back as one', async () => {
+    const file = ['lh.BA1.label', 'lh.BA2.label'].map(
+      (name) => new File([name], name),
+    )
+    const layer = {
+      id: 'layer-1',
+      name: 'Brodmann',
+      file,
+      opacity: 1,
+      visible: true,
+    }
+    const { views, parts } = await stageDeck(
+      [step('t1', null, [{ ...mesh, layers: [layer] }])],
+      async () => 'sha',
+    )
+    const [saved] = views[0].pane.document.meshes?.[0].layers ?? []
+    const [read] = await readBundleMeshes(
+      '/bundle',
+      parts.map(({ id, name }) => ({ id, data: name, label: name })),
+      [
+        {
+          id: 'v1_mesh-1',
+          color: [1, 0, 0],
+          opacity: 1,
+          visible: true,
+          layers: [
+            { ...saved, url: saved.url ?? '', opacity: 1, visible: true },
+          ],
+        },
+      ],
+      // Bun gives every File made from one File the same name.
+      async (path) => ({ ...mesh, file: new File([path], path) }),
+    )
+    expect(read.layers?.[0].name).toBe('Brodmann')
+    expect((read.layers?.[0].file as File[]).map(({ name }) => name)).toEqual(
+      file.map(({ name }) => name),
+    )
+  })
+
   test('a surface layer keeps its file and only the look the user set', async () => {
     const layer = {
       id: 'layer-1',

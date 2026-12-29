@@ -115,8 +115,8 @@ manifest.json
 - **Panes** are NVDocuments so mono owns scene serialization and migration; NeuroVue adds only
   `app`. The document is `serializeDocument({ linkData: true, format: 'json', linkUrl })` minus
   its drawing bitmap (the drawing is its own part); `linkUrl` maps each volume to its volume id
-  and each mesh to its part id, a mesh's `layers[]` link their files the same way (`url`, look, no
-  embedded values; no `colormap` or `calMin`/`calMax` means automatic), and camera keys are always saved. It holds colormaps, windows,
+  and each mesh to its part id, a mesh's `layers[]` link their files the same way (`url`, or a list of them
+  for labels drawn as one layer; look, no embedded values; no `colormap` or `calMin`/`calMax` means automatic), and camera keys are always saved. It holds colormaps, windows,
   opacities, legend toggles (`hiddenLabels`), camera and mesh looks. NeuroVue still loads the
   volumes itself (its pyramid and voxel ceiling), reading those back rather than calling
   `loadDocument`. The crosshair stays in `app` in mm (the document's is a fraction). Tracts embed
