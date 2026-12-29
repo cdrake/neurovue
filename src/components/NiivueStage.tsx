@@ -102,6 +102,7 @@ import {
   COARSE_POINTER,
   DRAW_COLORS,
   LABEL_SIZE,
+  type RegionList,
   StageControls,
   type StageControlsActions,
   type StageControlsState,
@@ -534,6 +535,7 @@ export interface NiiVueLike {
   volumeSilhouette?: number
   // VOLUME_RENDER_MODE: 0 composite, 1 maximum-intensity projection, 2 slices, 3 cinematic.
   volumeRenderMode?: number
+  view?: { legendLayout?: RegionList | null } | null
   model?: {
     collectColorbars?(): unknown[]
     scene?: {
@@ -1106,6 +1108,7 @@ export function NiivueStage({
             // The stage's controls go last, so they draw over everything.
             stageControls = new StageControls(font)
             let colorbarTop = 0
+            let regionListInset = 0
             detachStageControls = stageControls.attach(
               {
                 canvas: nv.canvas ?? null,
@@ -1116,17 +1119,20 @@ export function NiivueStage({
                 register.call(nv, {
                   drawOverlay: (frame) => {
                     renderer.drawOverlay(frame)
-                    // The wheel badge beside the stage sits above the bars.
+                    // The wheel badge beside the stage sits above the bars
+                    // and left of the region list.
                     const top = stageControls?.colorbarTop ?? 0
-                    if (top === colorbarTop) return
+                    const inset = stageControls?.regionListInset ?? 0
+                    if (top === colorbarTop && inset === regionListInset) return
                     colorbarTop = top
-                    stageRef.current?.parentElement?.style.setProperty(
-                      '--colorbar-top',
-                      `${top}px`,
-                    )
+                    regionListInset = inset
+                    const style = stageRef.current?.parentElement?.style
+                    style?.setProperty('--colorbar-top', `${top}px`)
+                    style?.setProperty('--region-list-inset', `${inset}px`)
                   },
                 }),
               () => nv.model?.collectColorbars?.().length ?? 1,
+              () => nv.view?.legendLayout,
             )
             stageControlsRef.current = stageControls
             if (isPresentingRef.current) stageControls.setToolsHidden(true)

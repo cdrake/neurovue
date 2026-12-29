@@ -3916,7 +3916,7 @@ button {
   position: absolute;
   /* Above the colorbar; the other corners hold the title, the viewer's own
      toolbar, the view switch and the orientation cube. */
-  right: 14px;
+  right: calc(var(--region-list-inset, 0px) + 14px);
   bottom: max(52px, var(--colorbar-top, 0px) + 8px);
   z-index: 5;
   display: inline-flex;

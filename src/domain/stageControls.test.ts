@@ -495,3 +495,60 @@ test('stacked colorbars push the slice sliders up, side by side ones do not', ()
   // A short, narrow Retina pane, where NiiVue's bars reach up 61 px.
   expect(overlayClearance(1200, 780, 2, 2).colorbar).toBe(61)
 })
+
+test('the slice sliders and wrapped tools stay left of a region list', () => {
+  const buttons = new FakeButtons((spec) => spec.width ?? 60)
+  const sliders = new FakeSliders((spec) => spec.width ?? 0)
+  const controls = new StageControls({
+    metrics: { glyphs: new Map() },
+  } as never)
+  // An iPhone in portrait: device pixels, a list from x = 230 down the right.
+  const dpr = 3
+  const list = {
+    x: 220 * dpr,
+    y: 110 * dpr,
+    margin: 20 * dpr,
+    visibleRows: 30,
+    pitch: 18 * dpr,
+    gap: 0,
+  }
+  let isListShown = true
+  Object.assign(controls, {
+    buttons,
+    segmenteds: new FakeSegmenteds((spec) => 60 * (spec.segments?.length ?? 0)),
+    sliders,
+    controls: { requestRedraw() {}, drawOverlay() {} },
+    regionList: () => (isListShown ? list : null),
+  })
+  const planes = ['axial', 'coronal', 'sagittal'].map((axis) => ({
+    axis,
+    label: axis,
+    value: 1,
+    max: 9,
+  }))
+  controls.update(
+    { ...phone, draw: null, palette: null, slice: null, planes } as never,
+    {} as never,
+  )
+  const draw = () =>
+    controls.drawOverlay({
+      bounds: { width: 390 * dpr, height: 760 * dpr },
+      dpr,
+    } as OverlayFrame)
+  const rightEnd = (overlay: FakeOverlay) =>
+    Math.max(
+      ...[...overlay.specs.values()]
+        .filter(({ y }) => y >= 100)
+        .map((spec) => spec.x + overlay.measure(spec)),
+    )
+  draw()
+  controls.setToolsHidden(false)
+  draw()
+  expect(sliders.ids).toContain('slice-sagittal')
+  expect(rightEnd(sliders)).toBeLessThan(230)
+  expect(rightEnd(buttons)).toBeLessThan(230)
+  // Turning the list off gives the width back.
+  isListShown = false
+  draw()
+  expect(rightEnd(sliders)).toBeGreaterThan(230)
+})
