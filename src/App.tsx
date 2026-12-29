@@ -69,6 +69,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import neurovueIconUrl from '../src-tauri/icons/neurovue-icon.svg?url'
 import { Acknowledgements } from './components/Acknowledgements'
 import { AgentSetupHelp } from './components/AgentSetupHelp'
@@ -203,6 +204,7 @@ import {
   type MeshLayer,
   meshColorFromHex,
   meshColorHex,
+  type PlacedSurfaces,
   pickSurfaceFiles,
   readBundleMeshes,
   readSurfaceFiles,
@@ -419,6 +421,8 @@ const PipelineViewHost = lazy(() =>
   })),
 )
 
+const NO_MESHES: MeshLayer[] = []
+
 export function App(): JSX.Element {
   const splitRef = useRef<HTMLElement | null>(null)
   const [backend, setBackend] = useState<Backend>(preferredBackend)
@@ -458,6 +462,7 @@ export function App(): JSX.Element {
     reopenLast,
     setReopenLast,
   } = useRecentDatasets()
+  const onReplaceDatasetRef = useRef(() => {})
   const {
     bidsDatasetDoi,
     bidsName,
@@ -484,7 +489,10 @@ export function App(): JSX.Element {
     status,
     statusTone,
     warmProgress,
-  } = useDatasetManifest({ promoteRecent })
+  } = useDatasetManifest({
+    promoteRecent,
+    onReplaceDataset: () => onReplaceDatasetRef.current(),
+  })
   // What researchers call this dataset: its BIDS name, else its folder name.
   // The bundled sample gets a plain label instead of its path inside the app.
   const isSampleDataset = useMemo(
@@ -714,16 +722,25 @@ export function App(): JSX.Element {
   // Stays true while one dataset is swapped for another (the manifest is
   // briefly empty then), so only "nothing open" brings back Welcome.
   const [isWorkspaceVisible, setIsWorkspaceVisible] = useState(false)
-  // Surface meshes, in draw order. They outlive dataset switches and keep the
-  // workspace open on their own, as Surfice shows a mesh with no volume.
+  // Surface meshes, in draw order. They keep the workspace open on their own,
+  // as Surfice shows a mesh with no volume, and go when another dataset
+  // replaces the one open.
   const [meshes, setMeshes] = useState<MeshLayer[]>([])
   const meshesRef = useRef(meshes)
   meshesRef.current = meshes
+  onReplaceDatasetRef.current = () => {
+    meshesRef.current = []
+    setMeshes([])
+  }
   const [surfaceAutos, setSurfaceAutos] = useState<
     Record<string, SurfaceLayerAuto>
   >({})
   const [isOpeningMesh, setIsOpeningMesh] = useState(false)
   const isBusyOpening = isOpeningDataset || isImportingBundle
+  // Between two datasets the stage waits, rather than build a viewer for the
+  // surfaces alone that an agent's open_path would take for the new one.
+  const isSwappingDataset =
+    isOpeningDataset && datasetRoot !== '' && manifest === null
   useEffect(() => {
     if (items.length > 0 || meshes.length > 0) setIsWorkspaceVisible(true)
     else if (!isBusyOpening) setIsWorkspaceVisible(false)
@@ -1229,30 +1246,42 @@ export function App(): JSX.Element {
     }
   }
 
-  /** Adds surfaces, and layers onto them; returns the names added. */
+  /** Adds surfaces, and layers onto them; returns what was added and why the
+   *  rest was left out. */
   async function showSurfaceFiles(
     paths: readonly string[],
     targetId?: string,
-  ): Promise<string[]> {
+  ): Promise<Omit<PlacedSurfaces, 'meshes'>> {
     const addTo = await readSurfaceFiles(paths, targetId)
     // No await from here to the ref: another add may be finishing too.
-    const next = addTo(meshesRef.current)
+    const { meshes: next, added, left } = addTo(meshesRef.current)
     meshesRef.current = next
     // A mesh on its own is a 3D object; slices of nothing would be blank.
     if (items.length === 0) setViewMode('render')
     setMeshes(next)
-    const names = paths.map((path) => path.split(/[\\/]/).pop() ?? path)
     setStatus(
-      names.length === 1
-        ? `${names[0]} added.`
-        : `${names.length} files added.`,
-      'success',
+      [
+        added.length === 1
+          ? `${added[0]} added.`
+          : `${added.length} files added.`,
+        // Only the first reason: the status bar grows with its text.
+        ...left.slice(0, 1),
+        ...(left.length > 1 ? [`${left.length - 1} more left out.`] : []),
+      ].join(' '),
+      left.length > 0 ? 'error' : 'success',
     )
-    return names
+    return { added, left }
   }
+
+  // Who waits for a layer to be painted, by layer id.
+  const layerWaitersRef = useRef(
+    new Map<string, (result: SurfaceLayerAuto | Error) => void>(),
+  )
 
   const handleSurfaceLayers = useCallback(
     (loaded: Record<string, SurfaceLayerAuto | Error>) => {
+      for (const [id, result] of Object.entries(loaded))
+        layerWaitersRef.current.get(id)?.(result)
       const failed = Object.entries(loaded).flatMap(([id, result]) =>
         result instanceof Error ? [{ id, message: result.message }] : [],
       )
@@ -1276,11 +1305,51 @@ export function App(): JSX.Element {
     [setStatus],
   )
 
+  const handleMeshesFailed = useCallback(
+    (failed: readonly MeshLayer[], error: Error) => {
+      for (const { layers = [] } of failed)
+        for (const { id } of layers) layerWaitersRef.current.get(id)?.(error)
+    },
+    [],
+  )
+
+  // A layer that went with its surface will never be painted. The ref, because
+  // an agent may have added a layer since the render this effect belongs to.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: meshes is the trigger, not the value read.
+  useEffect(() => {
+    const ids = new Set(
+      meshesRef.current.flatMap(({ layers = [] }) =>
+        layers.map(({ id }) => id),
+      ),
+    )
+    for (const [id, settle] of layerWaitersRef.current)
+      if (!ids.has(id))
+        settle(new Error('The surface was removed before its layer showed.'))
+  }, [meshes])
+
   function updateMesh(id: string, patch: Partial<MeshLayer>): void {
     setMeshes((current) =>
       current.map((mesh) => (mesh.id === id ? { ...mesh, ...patch } : mesh)),
     )
   }
+
+  /** Changes the meshes; resolves to where the viewer then has `id`, or -1. */
+  async function changeMeshes(
+    id: string,
+    change: (current: MeshLayer[]) => MeshLayer[],
+  ): Promise<number> {
+    // Flushed, so the viewer's update is queued before it is waited for.
+    flushSync(() => setMeshes(change))
+    return (await stageSnapshotRef.current?.()?.meshIndex(id)) ?? -1
+  }
+
+  const withoutLayer =
+    (meshId: string, layerId: string) => (current: MeshLayer[]) =>
+      current.map((mesh) =>
+        mesh.id === meshId
+          ? { ...mesh, layers: mesh.layers?.filter(({ id }) => id !== layerId) }
+          : mesh,
+      )
 
   function removeMesh(id: string): void {
     setMeshes((current) => current.filter((mesh) => mesh.id !== id))
@@ -2079,7 +2148,7 @@ export function App(): JSX.Element {
   // The live NiiVue instance for agent tools, set once its volumes load.
   // Agent calls that reload the viewer wait here for the next one.
   const viewerRef = useRef<unknown>(null)
-  const viewerWaitersRef = useRef<Array<() => void>>([])
+  const viewerWaitersRef = useRef(new Set<(isReady: boolean) => void>())
   const viewerGoneWaitersRef = useRef<Array<() => void>>([])
   const [builtinColormaps, setBuiltinColormaps] = useState<string[]>([])
   const colormaps = useMemo(
@@ -2098,8 +2167,9 @@ export function App(): JSX.Element {
               nv as { colormapNames(kind: 'continuous'): string[] }
             ).colormapNames('continuous'),
       )
-    const waiters = nv ? viewerWaitersRef : viewerGoneWaitersRef
-    for (const resolve of waiters.current.splice(0)) resolve()
+    for (const tell of viewerWaitersRef.current) tell(Boolean(nv))
+    if (!nv)
+      for (const resolve of viewerGoneWaitersRef.current.splice(0)) resolve()
   }, [])
   /** Runs `change`, then waits (up to 5 s) for the viewer it ends to go. */
   async function untilViewerGone(change: () => Promise<void>): Promise<void> {
@@ -2113,12 +2183,24 @@ export function App(): JSX.Element {
   }
   /** Runs `change`, then waits (up to 30 s) for the viewer it causes to load. */
   async function untilNextViewer(change: () => Promise<void>): Promise<void> {
-    const loaded = new Promise<void>((resolve) => {
-      viewerWaitersRef.current.push(resolve)
-      setTimeout(resolve, 30_000)
-    })
-    await change()
-    await loaded
+    // A viewer that comes and goes during `change` was the last dataset's.
+    let isReady = false
+    let wake = (): void => {}
+    const onViewer = (ready: boolean): void => {
+      isReady = ready
+      if (ready) wake()
+    }
+    viewerWaitersRef.current.add(onViewer)
+    try {
+      await change()
+      if (isReady) return
+      await new Promise<void>((resolve) => {
+        wake = resolve
+        setTimeout(resolve, 30_000)
+      })
+    } finally {
+      viewerWaitersRef.current.delete(onViewer)
+    }
   }
   // Express and a maximized viewer hide the dataset pane; an agent browsing
   // the dataset shows it, so the person sees what it does.
@@ -2311,6 +2393,52 @@ export function App(): JSX.Element {
         return { removed: removed.map((layer) => layer.item.label) }
       },
       addMeshes: (paths) => showSurfaceFiles(paths),
+      ownMesh: (index) => {
+        const id = stageSnapshotRef.current?.()?.meshId(index)
+        return meshesRef.current.find((mesh) => mesh.id === id)
+      },
+      removeMeshes: async (id) => {
+        await changeMeshes(id, (current) =>
+          id === 'all' ? [] : current.filter((mesh) => mesh.id !== id),
+        )
+      },
+      removeMeshLayer: (meshId, layerId) =>
+        changeMeshes(meshId, withoutLayer(meshId, layerId)),
+      addMeshLayer: async (meshId, layer) => {
+        if (!meshesRef.current.some(({ id }) => id === meshId))
+          throw new Error(`The surface for ${layer.name} was removed.`)
+        const painted = new Promise<void>((resolve, reject) => {
+          const settle = (result: unknown) => {
+            clearTimeout(timer)
+            layerWaitersRef.current.delete(layer.id)
+            if (result instanceof Error) reject(result)
+            else resolve()
+          }
+          const timer = setTimeout(
+            () => settle(new Error(`${layer.name} took too long to show.`)),
+            30_000,
+          )
+          layerWaitersRef.current.set(layer.id, settle)
+        })
+        const next = meshesRef.current.map((mesh) =>
+          mesh.id === meshId
+            ? { ...mesh, layers: [...(mesh.layers ?? []), layer] }
+            : mesh,
+        )
+        meshesRef.current = next
+        setMeshes(next)
+        try {
+          await painted
+        } catch (error) {
+          // Reported as failed, so it must not show later or be saved.
+          setMeshes(withoutLayer(meshId, layer.id))
+          throw error
+        }
+        const index = await stageSnapshotRef.current?.()?.meshIndex(meshId)
+        if (index === undefined || index < 0)
+          throw new Error(`The surface for ${layer.name} was removed.`)
+        return index
+      },
       listPipelines: async () => (await pipelineAgent()).list(),
       runPipeline: async (request) => (await pipelineAgent()).run(request),
       pipelineStatus: () => {
@@ -2625,7 +2753,7 @@ export function App(): JSX.Element {
       setSlideUrl(slide.url)
       setStatus(`Opening a slide from ${host}.`, 'success')
       // A slide has no NiiVue viewer: release an agent waiting for one.
-      for (const resolve of viewerWaitersRef.current.splice(0)) resolve()
+      for (const tell of viewerWaitersRef.current) tell(true)
       return true
     }
 
@@ -3788,7 +3916,7 @@ export function App(): JSX.Element {
                       isPresenting={isPresenting}
                       item={selected}
                       layers={renderLayers}
-                      meshes={meshes}
+                      meshes={isSwappingDataset ? NO_MESHES : meshes}
                       onClipPlaneDepthChange={changeClipPlaneDepth}
                       onClipPlaneActivate={bindActiveClipPlane}
                       onClipPlaneCycle={cycleClipPlanes}
@@ -3796,6 +3924,7 @@ export function App(): JSX.Element {
                       onLocationChange={setLocationReadout}
                       onResolvedWindows={handleResolvedWindows}
                       onSurfaceLayers={handleSurfaceLayers}
+                      onMeshesFailed={handleMeshesFailed}
                       onViewModeChange={setViewMode}
                       onRenderStatus={setRenderStatus}
                       onViewer={handleViewer}

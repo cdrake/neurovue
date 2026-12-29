@@ -219,7 +219,7 @@ function volumeIdentityTokens(value: string): string[] {
     .filter(Boolean)
 }
 
-function safeDecodeURIComponent(value: string): string {
+export function safeDecodeURIComponent(value: string): string {
   try {
     return decodeURIComponent(value)
   } catch {

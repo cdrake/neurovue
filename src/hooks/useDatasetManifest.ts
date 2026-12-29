@@ -69,16 +69,24 @@ export interface DatasetManifestState {
 
 export interface UseDatasetManifestOptions {
   promoteRecent: (path: string) => void
+  /** Another dataset is about to take the place of the one open. */
+  onReplaceDataset: () => void
 }
 
 export function useDatasetManifest({
   promoteRecent,
+  onReplaceDataset,
 }: UseDatasetManifestOptions): DatasetManifestState {
   const manifestRef = useRef<DesktopManifest | null>(null)
   const manifestVersionRef = useRef<string | null>(null)
   const selectedIdRef = useRef<string | null>(null)
   const isOpeningDatasetRef = useRef(false)
   const promoteRecentRef = useRef(promoteRecent)
+  const onReplaceDatasetRef = useRef(onReplaceDataset)
+  onReplaceDatasetRef.current = onReplaceDataset
+  // The folder the open dataset came from. A converted volume is served from
+  // the cache, so for one it is the original's.
+  const sourceFolderRef = useRef('')
   const [serverUrl, setServerUrl] = useState('')
   // Callers that just opened a dataset (a bundle import) refresh from a
   // closure made before the new URL rendered; read it at call time.
@@ -150,6 +158,7 @@ export function useDatasetManifest({
         if (cancelled) return
         setServerUrl(resolved)
         setDatasetRoot(serverInfo?.datasetRoot ?? '')
+        sourceFolderRef.current = serverInfo?.datasetRoot ?? ''
         setBidsName(serverInfo?.bidsName ?? '')
         setBidsDatasetDoi(serverInfo?.bidsDatasetDoi ?? '')
         setCacheRoot(serverInfo?.cacheRoot ?? '')
@@ -217,6 +226,11 @@ export function useDatasetManifest({
       promoteAs?: string,
       remember = true,
     ): Promise<void> => {
+      const folder =
+        promoteAs?.replace(/[\\/][^\\/]*$/, '') ?? result.datasetRoot
+      if (sourceFolderRef.current && sourceFolderRef.current !== folder)
+        onReplaceDatasetRef.current()
+      sourceFolderRef.current = folder
       setManifest(null)
       setSelectedId(null)
       setServerUrl(result.url)
@@ -341,6 +355,7 @@ export function useDatasetManifest({
 
   const closeDataset = useCallback(async (): Promise<void> => {
     await closeDatasetOnHost()
+    sourceFolderRef.current = ''
     // An empty serverUrl stops the manifest poll until the next open.
     manifestVersionRef.current = null
     setManifest(null)

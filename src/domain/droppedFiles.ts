@@ -201,7 +201,14 @@ export async function readPairedData(
         `${fileName(path)} sets HeaderSize, which NeuroVue can't read yet.`,
       )
     let name = detachedDataName(text)
-    if (!name) return undefined
+    if (!name) {
+      // NiiVue reads the zipped bytes as the header and names no cause.
+      if (/\.mha\.gz$/i.test(path))
+        throw new Error(
+          `${fileName(path)} is a gzipped MetaImage, which NeuroVue can't read. Unzip it first.`,
+        )
+      return undefined
+    }
     if (text.startsWith('mrtrix image')) {
       // MRtrix writes the data's byte offset after the name.
       offset = Number(name.match(/ (\d+)$/)?.[1] ?? 0)
@@ -209,14 +216,17 @@ export async function readPairedData(
     }
     candidates = [path.slice(0, path.length - fileName(path).length) + name]
   } else return undefined
+  const reasons: string[] = []
   for (const candidate of candidates) {
     try {
       const data = await readFile(await allowed(candidate))
       return offset ? new File([data.slice(offset)], data.name) : data
-    } catch {}
+    } catch (error) {
+      reasons.push(error instanceof Error ? error.message : String(error))
+    }
   }
   throw new Error(
-    `${fileName(path)} keeps its image in ${fileName(candidates[candidates.length - 1])}, which NeuroVue couldn't read beside it.`,
+    `${fileName(path)} keeps its image in ${fileName(candidates[candidates.length - 1])}, which NeuroVue couldn't read beside it: ${reasons.join(' ')}`,
   )
 }
 

@@ -96,9 +96,9 @@ test("an agent's header cannot pull in data it may not open", () =>
     const refuse = async () => {
       throw new Error('outside the folders agents may open')
     }
-    await expect(
-      readPairedData('/d/scan.mhd', header, refuse),
-    ).rejects.toThrow()
+    await expect(readPairedData('/d/scan.mhd', header, refuse)).rejects.toThrow(
+      'outside the folders agents may open',
+    )
     expect(reads).toEqual([])
     // A person's own open reads it.
     expect((await readPairedData('/d/scan.mhd', header))?.size).toBe(2)
