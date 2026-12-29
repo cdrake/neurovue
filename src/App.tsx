@@ -1282,8 +1282,14 @@ export function App(): JSX.Element {
     (loaded: Record<string, SurfaceLayerAuto | Error>) => {
       for (const [id, result] of Object.entries(loaded))
         layerWaitersRef.current.get(id)?.(result)
-      const failed = Object.entries(loaded).flatMap(([id, result]) =>
-        result instanceof Error ? [{ id, message: result.message }] : [],
+      for (const { id, layers = [] } of meshesRef.current) {
+        const error = loaded[id]
+        if (error instanceof Error)
+          for (const layer of layers)
+            layerWaitersRef.current.get(layer.id)?.(error)
+      }
+      const failed = Object.values(loaded).flatMap((result) =>
+        result instanceof Error ? [result.message] : [],
       )
       setSurfaceAutos((current) => {
         const next = { ...current }
@@ -1292,15 +1298,15 @@ export function App(): JSX.Element {
         return next
       })
       if (failed.length === 0) return
+      const hasLoaded = ({ id }: { id: string }) =>
+        !(loaded[id] instanceof Error)
       setMeshes((current) =>
-        current.map((mesh) => ({
+        current.filter(hasLoaded).map((mesh) => ({
           ...mesh,
-          layers: mesh.layers?.filter(
-            (layer) => !failed.some(({ id }) => id === layer.id),
-          ),
+          layers: mesh.layers?.filter(hasLoaded),
         })),
       )
-      setStatus(failed.map(({ message }) => message).join(' '), 'error')
+      setStatus(failed.join(' '), 'error')
     },
     [setStatus],
   )
