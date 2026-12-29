@@ -643,6 +643,10 @@ static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// Set once from lib.rs `setup` to Tauri's `app_local_data_dir()`, before the
 /// server spawns.
 pub fn init_data_root(path: PathBuf) {
+    // A new install has no such folder, and bookmarks are written straight into it.
+    if let Err(error) = std::fs::create_dir_all(&path) {
+        eprintln!("NeuroVue: couldn't create {}: {error}", path.display());
+    }
     let _ = DATA_ROOT.set(path);
 }
 
@@ -1259,12 +1263,23 @@ pub fn export_bundle(
     // `dest` don't write into one temp file.
     static NEXT_EXPORT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let call = NEXT_EXPORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let partial = dest.with_file_name(format!(
+    let mut partial = dest.with_file_name(format!(
         "{}.{call}.partial",
         dest.file_name()
             .map(|name| name.to_string_lossy())
             .unwrap_or_default()
     ));
+    // The Mac App Store sandbox grants the picked file alone, nothing beside it.
+    #[cfg(target_os = "macos")]
+    let staging = match fs::File::create(&partial) {
+        Ok(_) => None,
+        Err(_) => crate::bookmarks::replacement_dir(dest),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let staging: Option<PathBuf> = None;
+    if let Some(dir) = &staging {
+        partial = dir.join(partial.file_name().unwrap_or_default());
+    }
     let written = write_bundle_zip(
         handle,
         &partial,
@@ -1273,24 +1288,24 @@ pub fn export_bundle(
         views,
         &thumbnails,
         created_at,
-    );
-    let total_bytes = match written {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let _ = fs::remove_file(&partial);
-            return Err(error);
+    )
+    .and_then(|bytes| {
+        // A rename replaces a file, but not a legacy directory bundle.
+        if dest.is_dir() {
+            fs::remove_dir_all(dest)
+                .map_err(|error| format!("export_bundle: replace {}: {error}", dest.display()))?;
         }
-    };
-    // Replace anything already at `dest`: a stale file, or a legacy directory bundle.
-    if dest.is_dir() {
-        fs::remove_dir_all(dest)
-            .map_err(|error| format!("export_bundle: replace {}: {error}", dest.display()))?;
-    } else if dest.exists() {
-        fs::remove_file(dest)
-            .map_err(|error| format!("export_bundle: overwrite {}: {error}", dest.display()))?;
+        fs::rename(&partial, dest)
+            .map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
+        Ok(bytes)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
     }
-    fs::rename(&partial, dest)
-        .map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
+    if let Some(dir) = staging {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let total_bytes = written?;
 
     Ok(BundleExportResult {
         bundle_path: dest.display().to_string(),
@@ -4208,7 +4223,8 @@ fn find_json_sidecars(path: &FsPath, root: &FsPath) -> Vec<PathBuf> {
 
     candidates
         .into_iter()
-        .filter(|candidate| candidate.is_file())
+        // The Mac sandbox shows files it won't let us read; one would fail the export.
+        .filter(|candidate| candidate.is_file() && fs::File::open(candidate).is_ok())
         .collect()
 }
 
@@ -6041,6 +6057,20 @@ mod tests {
         assert!(glob_match("sub-0?_*", "sub-07_bold.nii"));
         assert!(!glob_match("*_T1w.nii*", "sub-01_bold.nii.gz"));
         assert!(!glob_match("sub-0?", "sub-010"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_we_may_not_read_is_left_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("unreadable-sidecar");
+        let sidecar = dir.join("sub-01_T1w.json");
+        fs::write(&sidecar, "{}").unwrap();
+        let scan = dir.join("sub-01_T1w.nii.gz");
+        assert_eq!(find_json_sidecars(&scan, &dir), [sidecar.clone()]);
+        fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(find_json_sidecars(&scan, &dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
