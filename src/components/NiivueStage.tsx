@@ -1107,7 +1107,7 @@ export function NiivueStage({
             magnifierRef.current = lens
             // The stage's controls go last, so they draw over everything.
             stageControls = new StageControls(font)
-            let colorbarTop = 0
+            let badgeFloor = 0
             let regionListInset = 0
             detachStageControls = stageControls.attach(
               {
@@ -1119,15 +1119,16 @@ export function NiivueStage({
                 register.call(nv, {
                   drawOverlay: (frame) => {
                     renderer.drawOverlay(frame)
-                    // The wheel badge beside the stage sits above the bars
-                    // and left of the region list.
-                    const top = stageControls?.colorbarTop ?? 0
+                    // The wheel badge beside the stage sits above the bars and
+                    // clip row, and left of the region list.
+                    const floor = stageControls?.badgeFloor ?? 0
                     const inset = stageControls?.regionListInset ?? 0
-                    if (top === colorbarTop && inset === regionListInset) return
-                    colorbarTop = top
+                    if (floor === badgeFloor && inset === regionListInset)
+                      return
+                    badgeFloor = floor
                     regionListInset = inset
                     const style = stageRef.current?.parentElement?.style
-                    style?.setProperty('--colorbar-top', `${top}px`)
+                    style?.setProperty('--badge-floor', `${floor}px`)
                     style?.setProperty('--region-list-inset', `${inset}px`)
                   },
                 }),

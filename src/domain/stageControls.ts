@@ -368,8 +368,8 @@ export class StageControls implements OverlayRenderer {
   private host: UIKitHost | null = null
   /** Where the tools at the top end, for a panel placed under them. */
   toolsBottom = 0
-  /** Where the bottom controls end: how far NiiVue's colorbars reach up. */
-  colorbarTop = 0
+  /** How far up the wheel badge must sit to clear the colorbars and clip row. */
+  badgeFloor = 0
   /** How far the region list reaches in from the right above the colorbars. */
   regionListInset = 0
   private countColorbars = () => 1
@@ -896,7 +896,6 @@ export class StageControls implements OverlayRenderer {
       frame.dpr,
       this.countColorbars(),
     )
-    this.colorbarTop = clearance.colorbar
     // The canvas width a control has at this height: up to the region list where
     // the list reaches it. NiiVue's backing is half a margin outside the text.
     const list = this.regionList()
@@ -910,8 +909,11 @@ export class StageControls implements OverlayRenderer {
         ? (list.x + pad) / frame.dpr
         : width
     }
-    this.regionListInset =
-      width - widthAt(height - clearance.colorbar - CONTROL_HEIGHT)
+    const placeBadge = (floor: number): void => {
+      this.badgeFloor = floor
+      this.regionListInset = width - widthAt(height - floor - CONTROL_HEIGHT)
+    }
+    placeBadge(clearance.colorbar)
     const { slice } = state
     if (slice) {
       const max = slice.max
@@ -1195,6 +1197,7 @@ export class StageControls implements OverlayRenderer {
         this.sliders.removeSlider('clip-depth')
         return
       }
+      placeBadge(height - top)
       this.segmenteds.updateSegmented('clip-planes', {
         x: isRow ? left : (free - chipsWidth) / 2,
         y: top + (rowHeight - (chips?.height ?? rowHeight)) / 2,

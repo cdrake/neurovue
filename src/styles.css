@@ -3914,10 +3914,10 @@ button {
    bound, a click hands the wheel back to zoom. */
 .nv-wheel-badge {
   position: absolute;
-  /* Above the colorbar; the other corners hold the title, the viewer's own
-     toolbar, the view switch and the orientation cube. */
+  /* Above the colorbar and clip row; the other corners hold the title, the
+     viewer's own toolbar, the view switch and the orientation cube. */
   right: calc(var(--region-list-inset, 0px) + 14px);
-  bottom: max(52px, var(--colorbar-top, 0px) + 8px);
+  bottom: max(52px, var(--badge-floor, 0px) + 8px);
   z-index: 5;
   display: inline-flex;
   align-items: center;

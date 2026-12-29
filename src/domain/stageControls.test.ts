@@ -563,6 +563,10 @@ test('the bottom sliders and wrapped tools stay left of a region list', () => {
   expect(sliders.specs.get('clip-depth')?.y).toBeGreaterThan(
     (segmenteds.specs.get('clip-planes')?.y ?? 0) + 44,
   )
+  // The wheel badge goes above them.
+  expect(760 - controls.badgeFloor).toBe(
+    segmenteds.specs.get('clip-planes')?.y ?? 0,
+  )
   controls.update(state as never, {} as never)
   // Landscape: too short to stack them in the width the list leaves.
   Object.assign(list, { x: 457 * dpr, y: 77 * dpr, visibleRows: 11 })
