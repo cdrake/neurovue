@@ -495,3 +495,86 @@ test('stacked colorbars push the slice sliders up, side by side ones do not', ()
   // A short, narrow Retina pane, where NiiVue's bars reach up 61 px.
   expect(overlayClearance(1200, 780, 2, 2).colorbar).toBe(61)
 })
+
+test('the bottom sliders and wrapped tools stay left of a region list', () => {
+  const buttons = new FakeButtons((spec) => spec.width ?? 60)
+  const segmenteds = new FakeSegmenteds(
+    (spec) => 60 * (spec.segments?.length ?? 0),
+  )
+  const sliders = new FakeSliders((spec) => spec.width ?? 0)
+  const controls = new StageControls({
+    metrics: { glyphs: new Map() },
+  } as never)
+  // An iPhone in portrait: device pixels, a list from x = 230 down the right.
+  const dpr = 3
+  const list = {
+    x: 220 * dpr,
+    y: 110 * dpr,
+    margin: 20 * dpr,
+    visibleRows: 30,
+    pitch: 18 * dpr,
+    gap: 0,
+  }
+  let isListShown = true
+  Object.assign(controls, {
+    buttons,
+    segmenteds,
+    sliders,
+    controls: { requestRedraw() {}, drawOverlay() {} },
+    regionList: () => (isListShown ? list : null),
+  })
+  const planes = ['axial', 'coronal', 'sagittal'].map((axis) => ({
+    axis,
+    label: axis,
+    value: 1,
+    max: 9,
+  }))
+  const state = { ...phone, draw: null, palette: null, slice: null, planes }
+  controls.update(state as never, {} as never)
+  const draw = (width = 390, height = 760) =>
+    controls.drawOverlay({
+      bounds: { width: width * dpr, height: height * dpr },
+      dpr,
+    } as OverlayFrame)
+  const rightEnd = (overlay: FakeOverlay) =>
+    Math.max(
+      ...[...overlay.specs.values()]
+        .filter(({ y }) => y >= 100)
+        .map((spec) => spec.x + overlay.measure(spec)),
+    )
+  draw()
+  controls.setToolsHidden(false)
+  draw()
+  expect(sliders.ids).toContain('slice-sagittal')
+  expect(rightEnd(sliders)).toBeLessThan(230)
+  expect(rightEnd(buttons)).toBeLessThan(230)
+  // The clip chips and slider don't fit side by side beside a longer list.
+  list.visibleRows = 35
+  const clip = {
+    planes: ['A', 'I', 'R'].map((id) => ({ id, label: id })),
+    activeId: 'A',
+    slider: { id: 'A', label: 'A', depth: 0 },
+  }
+  controls.update({ ...state, planes: [], clip } as never, {} as never)
+  draw()
+  expect(sliders.ids).toEqual(['clip-depth'])
+  expect(rightEnd(sliders)).toBeLessThan(230)
+  expect(rightEnd(segmenteds)).toBeLessThan(230)
+  expect(sliders.specs.get('clip-depth')?.y).toBeGreaterThan(
+    (segmenteds.specs.get('clip-planes')?.y ?? 0) + 44,
+  )
+  // The wheel badge goes above them.
+  expect(760 - controls.badgeFloor).toBe(
+    segmenteds.specs.get('clip-planes')?.y ?? 0,
+  )
+  controls.update(state as never, {} as never)
+  // Landscape: too short to stack them in the width the list leaves.
+  Object.assign(list, { x: 457 * dpr, y: 77 * dpr, visibleRows: 11 })
+  draw(749, 284)
+  expect(sliders.ids).toContain('slice-sagittal')
+  expect(rightEnd(sliders)).toBeLessThan(467)
+  // Turning the list off gives the width back.
+  isListShown = false
+  draw(749, 284)
+  expect(rightEnd(sliders)).toBeGreaterThan(467)
+})

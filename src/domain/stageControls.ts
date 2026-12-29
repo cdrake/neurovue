@@ -325,6 +325,16 @@ export interface StageControlsActions {
   clipDepth(id: string, depth: number): void
 }
 
+/** Where NiiVue draws its region list, in device pixels (its LegendLayout). */
+export type RegionList = {
+  x: number
+  y: number
+  margin: number
+  visibleRows: number
+  pitch: number
+  gap: number
+}
+
 /**
  * The render stage's own controls (view mode, measure and draw tools, the pen
  * palette, the slice and clip sliders), drawn on the canvas with uikit. One
@@ -358,9 +368,12 @@ export class StageControls implements OverlayRenderer {
   private host: UIKitHost | null = null
   /** Where the tools at the top end, for a panel placed under them. */
   toolsBottom = 0
-  /** Where the bottom controls end: how far NiiVue's colorbars reach up. */
-  colorbarTop = 0
+  /** How far up the wheel badge must sit to clear the colorbars and clip row. */
+  badgeFloor = 0
+  /** How far the region list reaches in from the right above the colorbars. */
+  regionListInset = 0
   private countColorbars = () => 1
+  private regionList: () => RegionList | null | undefined = () => null
 
   constructor(font: UIKitFont) {
     this.buttons = new UIKitButtonOverlay(font, {
@@ -392,16 +405,18 @@ export class StageControls implements OverlayRenderer {
   /**
    * Draw through `register` (NiiVue's registerOverlayRenderer) and take the
    * host canvas's pointer and key events. `countColorbars` says how many bars
-   * NiiVue draws, which the bottom controls sit above. Returns the detach
-   * function.
+   * NiiVue draws, which the bottom controls sit above; `regionList` where its
+   * list of regions is, which they stay left of. Returns the detach function.
    */
   attach(
     host: UIKitHost,
     register: (renderer: OverlayRenderer) => () => void,
     countColorbars = this.countColorbars,
+    regionList = this.regionList,
   ): () => void {
     this.host = host
     this.countColorbars = countColorbars
+    this.regionList = regionList
     const unregister = register(this)
     const unwire = this.controls.attach(host)
     // Let an agent's list_controls / set_control reach these same controls.
@@ -466,7 +481,8 @@ export class StageControls implements OverlayRenderer {
     if (!state) return
     const width = frame.bounds.width / frame.dpr
     const height = frame.bounds.height / frame.dpr
-    const signature = `${width}x${height}x${frame.dpr}|${this.countColorbars()}|${this.stateSignature}`
+    const list = this.regionList()
+    const signature = `${width}x${height}x${frame.dpr}|${this.countColorbars()}|${list?.x},${list?.y},${list?.visibleRows}|${this.stateSignature}`
     if (signature !== this.layoutSignature) {
       this.layoutSignature = signature
       this.layout(state, width, height, frame)
@@ -880,7 +896,24 @@ export class StageControls implements OverlayRenderer {
       frame.dpr,
       this.countColorbars(),
     )
-    this.colorbarTop = clearance.colorbar
+    // The canvas width a control has at this height: up to the region list where
+    // the list reaches it. NiiVue's backing is half a margin outside the text.
+    const list = this.regionList()
+    const widthAt = (top: number, controlHeight = CONTROL_HEIGHT): number => {
+      if (!list) return width
+      const pad = list.margin / 2
+      const listTop = (list.y - pad) / frame.dpr
+      const listBottom =
+        (list.y + list.visibleRows * list.pitch - list.gap + pad) / frame.dpr
+      return top < listBottom && top + controlHeight > listTop
+        ? (list.x + pad) / frame.dpr
+        : width
+    }
+    const placeBadge = (floor: number): void => {
+      this.badgeFloor = floor
+      this.regionListInset = width - widthAt(height - floor - CONTROL_HEIGHT)
+    }
+    placeBadge(clearance.colorbar)
     const { slice } = state
     if (slice) {
       const max = slice.max
@@ -987,7 +1020,7 @@ export class StageControls implements OverlayRenderer {
       GROUP_STARTS.has(spec.id) || row[0] === spec || row[1] === spec
         ? GROUP_GAP
         : GAP
-    const right = width - EDGE
+    const right = (top: number): number => widthAt(top) - EDGE
     const rowEnd = { x: EDGE + lookWidth, y: 0 }
     for (const spec of row) flow(rowEnd, buttonWidth(spec), gapBefore(spec))
     if (shown) this.toolRowWidth = rowEnd.x + EDGE
@@ -1075,15 +1108,17 @@ export class StageControls implements OverlayRenderer {
     let floor = bottom
     if (slice) {
       const layout = this.sliders.getLayout('slice')
-      const sliderWidth = Math.min(560, width * 0.82)
-      const top = bottom - (layout?.height ?? CONTROL_HEIGHT)
+      const sliderHeight = layout?.height ?? CONTROL_HEIGHT
+      const top = bottom - sliderHeight
+      const free = widthAt(top, sliderHeight)
+      const sliderWidth = Math.min(560, free * 0.82)
       const size = this.palette.measure()
       const above = size ? size.height + size.reach + MIN_VIEW : 0
       if (stackBottom + ROW_GAP > top - above) {
         this.sliders.removeSlider('slice')
       } else {
         this.sliders.updateSlider('slice', {
-          x: (width - sliderWidth) / 2,
+          x: (free - sliderWidth) / 2,
           y: top,
           width: sliderWidth,
         })
@@ -1105,19 +1140,25 @@ export class StageControls implements OverlayRenderer {
       this.layout(state, width, height, frame, true)
       return
     }
-    const besideCube = width - 2 * clearance.cube - 24
+    const besideCube = (free: number): number => free - 2 * clearance.cube - 24
     if (planes.length > 0) {
-      // Side by side where each gets a usable track, else stacked.
-      const isRow = besideCube >= planes.length * (140 + GROUP_GAP)
-      const total = Math.max(160, Math.min(isRow ? 840 : 560, besideCube))
-      const sliderWidth = isRow
-        ? (total - (planes.length - 1) * GROUP_GAP) / planes.length
-        : total
       const sliderHeight =
         this.sliders.getLayout(`slice-${planes[0].axis}`)?.height ??
         CONTROL_HEIGHT
       const step = sliderHeight + ROW_GAP
-      const top = bottom - sliderHeight - (isRow ? 0 : planes.length - 1) * step
+      const stackTop = bottom - sliderHeight - (planes.length - 1) * step
+      // Side by side where each gets a usable track, else stacked. A pane too
+      // short for the stack takes tracks just wide enough for their labels.
+      const minTrack = stackBottom + ROW_GAP > stackTop ? 110 : 140
+      const isRow =
+        besideCube(widthAt(bottom - sliderHeight, sliderHeight)) >=
+        planes.length * (minTrack + GROUP_GAP)
+      const top = isRow ? bottom - sliderHeight : stackTop
+      const free = widthAt(top, bottom - top)
+      const total = Math.max(160, Math.min(isRow ? 840 : 560, besideCube(free)))
+      const sliderWidth = isRow
+        ? (total - (planes.length - 1) * GROUP_GAP) / planes.length
+        : total
       const fits = stackBottom + ROW_GAP <= top
       planes.forEach(({ axis }, index) => {
         const id = `slice-${axis}`
@@ -1125,7 +1166,7 @@ export class StageControls implements OverlayRenderer {
         else
           this.sliders.updateSlider(id, {
             x:
-              (width - total) / 2 +
+              (free - total) / 2 +
               (isRow ? index * (sliderWidth + GROUP_GAP) : 0),
             y: top + (isRow ? 0 : index * step),
             width: sliderWidth,
@@ -1133,7 +1174,6 @@ export class StageControls implements OverlayRenderer {
       })
     }
     if (clip) {
-      const total = Math.max(160, Math.min(560, besideCube))
       const chips = this.segmenteds.getLayout('clip-planes')
       const chipsWidth = chips?.width ?? 0
       const sliderLayout = this.sliders.getLayout('clip-depth')
@@ -1141,21 +1181,34 @@ export class StageControls implements OverlayRenderer {
         chips?.height ?? CONTROL_HEIGHT,
         sliderLayout?.height ?? CONTROL_HEIGHT,
       )
-      const left = (width - total) / 2
-      const top = bottom - rowHeight
+      const totalIn = (free: number): number =>
+        Math.max(160, Math.min(560, besideCube(free)))
+      // The slider goes under the chips where the two don't fit side by side.
+      const rowFree = widthAt(bottom - rowHeight, rowHeight)
+      const isRow =
+        (rowFree - totalIn(rowFree)) / 2 + chipsWidth + GROUP_GAP + 80 <=
+        rowFree
+      const top = bottom - rowHeight - (isRow ? 0 : rowHeight + ROW_GAP)
+      const free = widthAt(top, bottom - top)
+      const total = totalIn(free)
+      const left = (free - total) / 2
       if (stackBottom + ROW_GAP > top) {
         this.segmenteds.removeSegmented('clip-planes')
         this.sliders.removeSlider('clip-depth')
         return
       }
+      placeBadge(height - top)
       this.segmenteds.updateSegmented('clip-planes', {
-        x: left,
+        x: isRow ? left : (free - chipsWidth) / 2,
         y: top + (rowHeight - (chips?.height ?? rowHeight)) / 2,
       })
       this.sliders.updateSlider('clip-depth', {
-        x: left + chipsWidth + GROUP_GAP,
-        y: top + (rowHeight - (sliderLayout?.height ?? rowHeight)) / 2,
-        width: Math.max(80, total - chipsWidth - GROUP_GAP),
+        x: isRow ? left + chipsWidth + GROUP_GAP : left,
+        y:
+          bottom -
+          rowHeight +
+          (rowHeight - (sliderLayout?.height ?? rowHeight)) / 2,
+        width: isRow ? Math.max(80, total - chipsWidth - GROUP_GAP) : total,
       })
     }
   }
@@ -1282,16 +1335,16 @@ export function overlayClearance(
 /**
  * Places a control `width` wide `gap` after the last one at `at` (none at a
  * row's start, x === EDGE), wrapping to a new row where it would cross
- * `right`; moves `at` past it and returns its position.
+ * `right` (by height); moves `at` past it and returns its position.
  */
 function flow(
   at: { x: number; y: number },
   width: number,
   gap: number,
-  right = Number.POSITIVE_INFINITY,
+  right: (top: number) => number = () => Number.POSITIVE_INFINITY,
 ): { x: number; y: number } {
   let x = at.x === EDGE ? EDGE : at.x + gap
-  if (x > EDGE && x + width > right) {
+  if (x > EDGE && x + width > right(at.y)) {
     x = EDGE
     at.y += CONTROL_HEIGHT + ROW_GAP
   }

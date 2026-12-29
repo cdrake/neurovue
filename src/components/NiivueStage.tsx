@@ -102,6 +102,7 @@ import {
   COARSE_POINTER,
   DRAW_COLORS,
   LABEL_SIZE,
+  type RegionList,
   StageControls,
   type StageControlsActions,
   type StageControlsState,
@@ -547,6 +548,7 @@ export interface NiiVueLike {
   volumeSilhouette?: number
   // VOLUME_RENDER_MODE: 0 composite, 1 maximum-intensity projection, 2 slices, 3 cinematic.
   volumeRenderMode?: number
+  view?: { legendLayout?: RegionList | null } | null
   model?: {
     collectColorbars?(): unknown[]
     scene?: {
@@ -1122,7 +1124,8 @@ export function NiivueStage({
             magnifierRef.current = lens
             // The stage's controls go last, so they draw over everything.
             stageControls = new StageControls(font)
-            let colorbarTop = 0
+            let badgeFloor = 0
+            let regionListInset = 0
             detachStageControls = stageControls.attach(
               {
                 canvas: nv.canvas ?? null,
@@ -1133,17 +1136,21 @@ export function NiivueStage({
                 register.call(nv, {
                   drawOverlay: (frame) => {
                     renderer.drawOverlay(frame)
-                    // The wheel badge beside the stage sits above the bars.
-                    const top = stageControls?.colorbarTop ?? 0
-                    if (top === colorbarTop) return
-                    colorbarTop = top
-                    stageRef.current?.parentElement?.style.setProperty(
-                      '--colorbar-top',
-                      `${top}px`,
-                    )
+                    // The wheel badge beside the stage sits above the bars and
+                    // clip row, and left of the region list.
+                    const floor = stageControls?.badgeFloor ?? 0
+                    const inset = stageControls?.regionListInset ?? 0
+                    if (floor === badgeFloor && inset === regionListInset)
+                      return
+                    badgeFloor = floor
+                    regionListInset = inset
+                    const style = stageRef.current?.parentElement?.style
+                    style?.setProperty('--badge-floor', `${floor}px`)
+                    style?.setProperty('--region-list-inset', `${inset}px`)
                   },
                 }),
               () => nv.model?.collectColorbars?.().length ?? 1,
+              () => nv.view?.legendLayout,
             )
             stageControlsRef.current = stageControls
             if (isPresentingRef.current) stageControls.setToolsHidden(true)
