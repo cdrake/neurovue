@@ -169,14 +169,15 @@ async function canvasThumbnail(nv: NiiVueLike | null): Promise<Blob | null> {
 // The viewer as a linked NiiVue document: each volume's and mesh's url maps to
 // its NeuroVue id. A url can recur (every prefetched base level is named
 // after its file), so ids queue in load order, which is serialize's order.
-function documentOf(
+export function documentOf(
   nv: NiiVueLike,
   layerIds: readonly string[],
 ): BundleDocument | null {
   if (!nv.serializeDocument) return null
-  const queues = new Map<string, string[]>()
+  const queues = new Map<string, (string | null)[]>()
+  // One NeuroVue didn't load holds its place, or it would take the next's id.
   const enqueue = (key: string, id: string | undefined) => {
-    if (id) queues.set(key, [...(queues.get(key) ?? []), id])
+    queues.set(key, [...(queues.get(key) ?? []), id ?? null])
   }
   nv.volumes?.forEach((volume, index) => {
     enqueue(`volume:${volume.url}`, layerIds[index])
@@ -187,7 +188,7 @@ function documentOf(
   const bytes = nv.serializeDocument({
     format: 'json',
     linkData: true,
-    // null embeds: a volume NeuroVue didn't load (none today) keeps its data.
+    // null embeds: what NeuroVue didn't load keeps its data.
     linkUrl: (url, kind) => queues.get(`${kind}:${url}`)?.shift() ?? null,
     settings: { alwaysSave: BUNDLE_CAMERA_KEYS },
   })
@@ -3177,14 +3178,16 @@ export async function syncMeshes(
     }
     const before = new Set<object>(nv.meshes)
     try {
+      const url = await meshSource(mesh)
       await nv.addMesh?.({
-        url: await meshSource(mesh),
+        url,
         name: mesh.name,
         ...meshDisplay(mesh),
       })
-      // By name: an agent may have loaded one of its own meanwhile.
+      // An agent may have loaded one meanwhile, maybe by the same name, but
+      // from an address: only ours has a bare file name as its url.
       const added = nv.meshes?.find(
-        (drawn) => !before.has(drawn) && drawn.name === mesh.name,
+        (drawn) => !before.has(drawn) && drawn.url === url.name,
       )
       if (!added) throw new Error('it was replaced while loading')
       ownMeshIds.set(added, mesh.id)

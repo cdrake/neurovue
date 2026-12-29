@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { MeshLayer } from '../domain/meshes'
-import { syncMeshes } from './NiivueStage'
+import { documentOf, syncMeshes } from './NiivueStage'
+
+type LinkUrl = (url: string, kind: string) => string | null
 
 const surface = (name: string): MeshLayer => ({
   id: name,
@@ -12,10 +14,10 @@ const surface = (name: string): MeshLayer => ({
 })
 
 const viewer = () => ({
-  meshes: [] as { name: string; opacity?: number }[],
-  async addMesh({ name }: { name: string }) {
+  meshes: [] as { name: string; url?: string; opacity?: number }[],
+  async addMesh({ name, url }: { name: string; url: File }) {
     if (name === 'bad.pial') throw new Error('no triangles')
-    this.meshes.push({ name })
+    this.meshes.push({ name, url: url.name })
   },
   async removeMesh(index: number) {
     this.meshes.splice(index, 1)
@@ -76,5 +78,29 @@ test("an agent's mesh stays while NeuroVue's come, change and go", async () => {
   expect(nv.meshes[0]).toBe(agents)
 
   await sync([], loaded)
+  expect(nv.meshes).toEqual([agents])
+})
+
+test("an agent's mesh is never taken for one of NeuroVue's", async () => {
+  const agents = { name: 'lh.pial', url: 'https://example.org/lh.pial' }
+  const nv = {
+    ...viewer(),
+    async addMesh({ name, url }: { name: string; url: File }) {
+      // The agent's finishes loading first.
+      this.meshes.push(agents, { name, url: url.name })
+    },
+    serializeDocument({ linkUrl }: { linkUrl: LinkUrl }) {
+      const links = this.meshes.map(({ url }) => linkUrl(url ?? '', 'mesh'))
+      return new TextEncoder().encode(JSON.stringify({ links }))
+    },
+  }
+  const loaded = await syncMeshes(nv as never, [surface('lh.pial')], [], {})
+  const saved = () => (documentOf(nv as never, []) as { links?: unknown }).links
+
+  expect(saved()).toEqual([null, 'lh.pial'])
+  agents.url = 'lh.pial'
+  expect(saved()).toEqual([null, 'lh.pial'])
+
+  await syncMeshes(nv as never, [], loaded, {})
   expect(nv.meshes).toEqual([agents])
 })
