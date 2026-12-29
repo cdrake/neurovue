@@ -1144,11 +1144,14 @@ export class StageControls implements OverlayRenderer {
         this.sliders.getLayout(`slice-${planes[0].axis}`)?.height ??
         CONTROL_HEIGHT
       const step = sliderHeight + ROW_GAP
-      // Side by side where each gets a usable track, else stacked.
+      const stackTop = bottom - sliderHeight - (planes.length - 1) * step
+      // Side by side where each gets a usable track, else stacked. A pane too
+      // short for the stack takes tracks just wide enough for their labels.
+      const minTrack = stackBottom + ROW_GAP > stackTop ? 110 : 140
       const isRow =
         besideCube(widthAt(bottom - sliderHeight, sliderHeight)) >=
-        planes.length * (140 + GROUP_GAP)
-      const top = bottom - sliderHeight - (isRow ? 0 : planes.length - 1) * step
+        planes.length * (minTrack + GROUP_GAP)
+      const top = isRow ? bottom - sliderHeight : stackTop
       const free = widthAt(top, bottom - top)
       const total = Math.max(160, Math.min(isRow ? 840 : 560, besideCube(free)))
       const sliderWidth = isRow

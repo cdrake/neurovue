@@ -530,9 +530,9 @@ test('the slice sliders and wrapped tools stay left of a region list', () => {
     { ...phone, draw: null, palette: null, slice: null, planes } as never,
     {} as never,
   )
-  const draw = () =>
+  const draw = (width = 390, height = 760) =>
     controls.drawOverlay({
-      bounds: { width: 390 * dpr, height: 760 * dpr },
+      bounds: { width: width * dpr, height: height * dpr },
       dpr,
     } as OverlayFrame)
   const rightEnd = (overlay: FakeOverlay) =>
@@ -547,8 +547,13 @@ test('the slice sliders and wrapped tools stay left of a region list', () => {
   expect(sliders.ids).toContain('slice-sagittal')
   expect(rightEnd(sliders)).toBeLessThan(230)
   expect(rightEnd(buttons)).toBeLessThan(230)
+  // Landscape: too short to stack them in the width the list leaves.
+  Object.assign(list, { x: 457 * dpr, y: 77 * dpr, visibleRows: 11 })
+  draw(749, 284)
+  expect(sliders.ids).toContain('slice-sagittal')
+  expect(rightEnd(sliders)).toBeLessThan(467)
   // Turning the list off gives the width back.
   isListShown = false
-  draw()
-  expect(rightEnd(sliders)).toBeGreaterThan(230)
+  draw(749, 284)
+  expect(rightEnd(sliders)).toBeGreaterThan(467)
 })
