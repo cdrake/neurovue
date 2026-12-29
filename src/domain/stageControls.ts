@@ -325,15 +325,6 @@ export interface StageControlsActions {
   clipDepth(id: string, depth: number): void
 }
 
-/**
- * The render stage's own controls (view mode, measure and draw tools, the pen
- * palette, the slice and clip sliders), drawn on the canvas with uikit. One
- * per NiiVue instance: `attach` registers it as an overlay and routes the
- * canvas's pointer and key events to it; `update` takes NiivueStage's state.
- *
- * Layout is in CSS pixels from the canvas edges and is redone when the state
- * or the canvas size changes.
- */
 /** Where NiiVue draws its region list, in device pixels (its LegendLayout). */
 export type RegionList = {
   x: number
@@ -344,6 +335,15 @@ export type RegionList = {
   gap: number
 }
 
+/**
+ * The render stage's own controls (view mode, measure and draw tools, the pen
+ * palette, the slice and clip sliders), drawn on the canvas with uikit. One
+ * per NiiVue instance: `attach` registers it as an overlay and routes the
+ * canvas's pointer and key events to it; `update` takes NiivueStage's state.
+ *
+ * Layout is in CSS pixels from the canvas edges and is redone when the state
+ * or the canvas size changes.
+ */
 export class StageControls implements OverlayRenderer {
   private readonly controls = new UIKitControls()
   private readonly buttons: UIKitButtonOverlay
@@ -1179,9 +1179,16 @@ export class StageControls implements OverlayRenderer {
         chips?.height ?? CONTROL_HEIGHT,
         sliderLayout?.height ?? CONTROL_HEIGHT,
       )
-      const top = bottom - rowHeight
-      const free = widthAt(top, rowHeight)
-      const total = Math.max(160, Math.min(560, besideCube(free)))
+      const totalIn = (free: number): number =>
+        Math.max(160, Math.min(560, besideCube(free)))
+      // The slider goes under the chips where the two don't fit side by side.
+      const rowFree = widthAt(bottom - rowHeight, rowHeight)
+      const isRow =
+        (rowFree - totalIn(rowFree)) / 2 + chipsWidth + GROUP_GAP + 80 <=
+        rowFree
+      const top = bottom - rowHeight - (isRow ? 0 : rowHeight + ROW_GAP)
+      const free = widthAt(top, bottom - top)
+      const total = totalIn(free)
       const left = (free - total) / 2
       if (stackBottom + ROW_GAP > top) {
         this.segmenteds.removeSegmented('clip-planes')
@@ -1189,13 +1196,16 @@ export class StageControls implements OverlayRenderer {
         return
       }
       this.segmenteds.updateSegmented('clip-planes', {
-        x: left,
+        x: isRow ? left : (free - chipsWidth) / 2,
         y: top + (rowHeight - (chips?.height ?? rowHeight)) / 2,
       })
       this.sliders.updateSlider('clip-depth', {
-        x: left + chipsWidth + GROUP_GAP,
-        y: top + (rowHeight - (sliderLayout?.height ?? rowHeight)) / 2,
-        width: Math.max(80, total - chipsWidth - GROUP_GAP),
+        x: isRow ? left + chipsWidth + GROUP_GAP : left,
+        y:
+          bottom -
+          rowHeight +
+          (rowHeight - (sliderLayout?.height ?? rowHeight)) / 2,
+        width: isRow ? Math.max(80, total - chipsWidth - GROUP_GAP) : total,
       })
     }
   }

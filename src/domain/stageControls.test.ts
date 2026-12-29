@@ -496,8 +496,11 @@ test('stacked colorbars push the slice sliders up, side by side ones do not', ()
   expect(overlayClearance(1200, 780, 2, 2).colorbar).toBe(61)
 })
 
-test('the slice sliders and wrapped tools stay left of a region list', () => {
+test('the bottom sliders and wrapped tools stay left of a region list', () => {
   const buttons = new FakeButtons((spec) => spec.width ?? 60)
+  const segmenteds = new FakeSegmenteds(
+    (spec) => 60 * (spec.segments?.length ?? 0),
+  )
   const sliders = new FakeSliders((spec) => spec.width ?? 0)
   const controls = new StageControls({
     metrics: { glyphs: new Map() },
@@ -515,7 +518,7 @@ test('the slice sliders and wrapped tools stay left of a region list', () => {
   let isListShown = true
   Object.assign(controls, {
     buttons,
-    segmenteds: new FakeSegmenteds((spec) => 60 * (spec.segments?.length ?? 0)),
+    segmenteds,
     sliders,
     controls: { requestRedraw() {}, drawOverlay() {} },
     regionList: () => (isListShown ? list : null),
@@ -526,10 +529,8 @@ test('the slice sliders and wrapped tools stay left of a region list', () => {
     value: 1,
     max: 9,
   }))
-  controls.update(
-    { ...phone, draw: null, palette: null, slice: null, planes } as never,
-    {} as never,
-  )
+  const state = { ...phone, draw: null, palette: null, slice: null, planes }
+  controls.update(state as never, {} as never)
   const draw = (width = 390, height = 760) =>
     controls.drawOverlay({
       bounds: { width: width * dpr, height: height * dpr },
@@ -547,6 +548,22 @@ test('the slice sliders and wrapped tools stay left of a region list', () => {
   expect(sliders.ids).toContain('slice-sagittal')
   expect(rightEnd(sliders)).toBeLessThan(230)
   expect(rightEnd(buttons)).toBeLessThan(230)
+  // The clip chips and slider don't fit side by side beside a longer list.
+  list.visibleRows = 35
+  const clip = {
+    planes: ['A', 'I', 'R'].map((id) => ({ id, label: id })),
+    activeId: 'A',
+    slider: { id: 'A', label: 'A', depth: 0 },
+  }
+  controls.update({ ...state, planes: [], clip } as never, {} as never)
+  draw()
+  expect(sliders.ids).toEqual(['clip-depth'])
+  expect(rightEnd(sliders)).toBeLessThan(230)
+  expect(rightEnd(segmenteds)).toBeLessThan(230)
+  expect(sliders.specs.get('clip-depth')?.y).toBeGreaterThan(
+    (segmenteds.specs.get('clip-planes')?.y ?? 0) + 44,
+  )
+  controls.update(state as never, {} as never)
   // Landscape: too short to stack them in the width the list leaves.
   Object.assign(list, { x: 457 * dpr, y: 77 * dpr, visibleRows: 11 })
   draw(749, 284)
