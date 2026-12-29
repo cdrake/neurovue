@@ -4223,7 +4223,8 @@ fn find_json_sidecars(path: &FsPath, root: &FsPath) -> Vec<PathBuf> {
 
     candidates
         .into_iter()
-        .filter(|candidate| candidate.is_file())
+        // The Mac sandbox shows files it won't let us read; one would fail the export.
+        .filter(|candidate| candidate.is_file() && fs::File::open(candidate).is_ok())
         .collect()
 }
 
@@ -6056,6 +6057,20 @@ mod tests {
         assert!(glob_match("sub-0?_*", "sub-07_bold.nii"));
         assert!(!glob_match("*_T1w.nii*", "sub-01_bold.nii.gz"));
         assert!(!glob_match("sub-0?", "sub-010"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_we_may_not_read_is_left_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("unreadable-sidecar");
+        let sidecar = dir.join("sub-01_T1w.json");
+        fs::write(&sidecar, "{}").unwrap();
+        let scan = dir.join("sub-01_T1w.nii.gz");
+        assert_eq!(find_json_sidecars(&scan, &dir), [sidecar.clone()]);
+        fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(find_json_sidecars(&scan, &dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
