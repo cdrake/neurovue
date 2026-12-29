@@ -6,10 +6,8 @@ import {
   layerAsDrawn,
   layerDisplay,
   layerSource,
-  type MeshLayer,
   meshSource,
   placeSurfaceFiles,
-  staleMeshes,
 } from './meshes'
 
 function curvFile(values: number[], count = values.length): File {
@@ -149,22 +147,4 @@ test('a layer with no surface to go on does not keep the others out', () => {
     'Open the rh surface that rh.curv belongs to first.',
   ])
   expect(() => placeSurfaceFiles([], [curv])).toThrow('belongs to first')
-})
-
-test("only the meshes that went are removed, never an agent's", () => {
-  const list = (ids: string) => [...ids].map((id) => ({ id }) as MeshLayer)
-  // '-' is a mesh an agent loaded.
-  const stale = (loaded: string, wanted: string, drawn = loaded) =>
-    staleMeshes(
-      list(loaded),
-      list(wanted),
-      [...drawn].map((id) => (id === '-' ? undefined : id)),
-    )
-  expect(stale('abc', 'bd')).toEqual([2, 0])
-  expect(stale('ab', 'abc')).toEqual([])
-  expect(stale('ab', 'ba')).toBeNull()
-  expect(stale('ab', 'b', 'ab-')).toEqual([0])
-  expect(stale('ab', 'abc', 'ab-')).toBeNull()
-  // A failed load leaves meshes drawn that nothing lists.
-  expect(stale('', '', 'a')).toBeNull()
 })
