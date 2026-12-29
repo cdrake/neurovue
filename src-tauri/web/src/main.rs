@@ -10,6 +10,14 @@ mod dataset;
 #[path = "../../src/volumetric_server.rs"]
 mod volumetric_server;
 
+/// Stands in for the app's module: only the sandboxed Mac app needs it.
+#[cfg(target_os = "macos")]
+mod bookmarks {
+    pub fn replacement_dir(_: &std::path::Path) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
 #[path = "../../src/neuroflow_core.rs"]
 mod neuroflow_core;
 mod pipelines;

@@ -1270,11 +1270,15 @@ pub fn export_bundle(
             .unwrap_or_default()
     ));
     // The Mac App Store sandbox grants the picked file alone, nothing beside it.
-    if fs::File::create(&partial).is_err() {
-        let cache = cache_root();
-        fs::create_dir_all(&cache)
-            .map_err(|error| format!("export_bundle: create {}: {error}", cache.display()))?;
-        partial = cache.join(partial.file_name().unwrap_or_default());
+    #[cfg(target_os = "macos")]
+    let staging = match fs::File::create(&partial) {
+        Ok(_) => None,
+        Err(_) => crate::bookmarks::replacement_dir(dest),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let staging: Option<PathBuf> = None;
+    if let Some(dir) = &staging {
+        partial = dir.join(partial.file_name().unwrap_or_default());
     }
     let written = write_bundle_zip(
         handle,
@@ -1284,28 +1288,24 @@ pub fn export_bundle(
         views,
         &thumbnails,
         created_at,
-    );
-    let total_bytes = match written {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let _ = fs::remove_file(&partial);
-            return Err(error);
+    )
+    .and_then(|bytes| {
+        // A rename replaces a file, but not a legacy directory bundle.
+        if dest.is_dir() {
+            fs::remove_dir_all(dest)
+                .map_err(|error| format!("export_bundle: replace {}: {error}", dest.display()))?;
         }
-    };
-    // Replace anything already at `dest`: a stale file, or a legacy directory bundle.
-    if dest.is_dir() {
-        fs::remove_dir_all(dest)
-            .map_err(|error| format!("export_bundle: replace {}: {error}", dest.display()))?;
-    } else if dest.exists() {
-        fs::remove_file(dest)
-            .map_err(|error| format!("export_bundle: overwrite {}: {error}", dest.display()))?;
+        fs::rename(&partial, dest)
+            .map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
+        Ok(bytes)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
     }
-    // The cache can be on another disk, where a rename fails.
-    // shortcut: a copy that fails (disk full) loses the file it replaces; use
-    // NSFileManager's replaceItem if that happens.
-    let moved = fs::rename(&partial, dest).or_else(|_| fs::copy(&partial, dest).map(|_| ()));
-    let _ = fs::remove_file(&partial);
-    moved.map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
+    if let Some(dir) = staging {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let total_bytes = written?;
 
     Ok(BundleExportResult {
         bundle_path: dest.display().to_string(),

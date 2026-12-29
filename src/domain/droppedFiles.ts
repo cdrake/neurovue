@@ -174,14 +174,14 @@ async function headerText(file: File): Promise<string> {
 
 /** Asks for the folder of `path` if the Mac App Store sandbox hides it: a picked
  *  or dropped file is granted alone. `hidden` names what can't be read there.
- *  True once a folder is granted. */
+ *  An earlier grant is restored without asking. */
 export async function offerFolderGrant(
   path: string,
   hidden: string,
-): Promise<boolean> {
-  if (!isTauri()) return false
+): Promise<void> {
+  if (!isTauri()) return
   const folder = await invoke<string | null>('folder_to_grant', { path })
-  if (!folder) return false
+  if (!folder) return
   const allow = await ask(
     `NeuroVue can open ${fileName(path)}, but not ${hidden}. Choose its folder to let NeuroVue read them.`,
     {
@@ -190,16 +190,14 @@ export async function offerFolderGrant(
       cancelLabel: 'Not Now',
     },
   )
-  if (!allow) return false
+  if (!allow) return
   const picked = await open({
     directory: true,
     multiple: false,
     defaultPath: folder,
     title: 'Allow NeuroVue to read this folder',
   })
-  if (typeof picked !== 'string') return false
-  await invoke('grant_folder', { path: picked })
-  return true
+  if (typeof picked === 'string') await invoke('grant_folder', { path: picked })
 }
 
 /** Resolves a path to read, or throws if its opener (an agent) may not. */
@@ -260,8 +258,10 @@ export async function readPairedData(
     }
   }
   let data = await readFirst()
-  if (!data && (await offerFolderGrant(path, 'the image files beside it')))
+  if (!data) {
+    await offerFolderGrant(path, 'the image files beside it')
     data = await readFirst()
+  }
   if (data) return data
   throw new Error(
     `${fileName(path)} keeps its image in ${fileName(candidates[candidates.length - 1])}, which NeuroVue couldn't read beside it: ${reasons.join(' ')}`,

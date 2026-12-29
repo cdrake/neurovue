@@ -144,12 +144,17 @@ test('a header the sandbox grants alone asks for its folder, then reads the data
   const scope = globalThis as { window?: unknown; isTauri?: boolean }
   const before = scope.window
   let granted = ''
+  let remembered = false
   const replies: Record<string, (args: { path: string }) => unknown> = {
     read_volume_file: () => {
       if (!granted) throw new Error('Operation not permitted')
       return new Uint8Array([1, 2]).buffer
     },
-    folder_to_grant: () => '/d',
+    folder_to_grant: () => {
+      if (!remembered) return '/d'
+      granted = '/d'
+      return null
+    },
     'plugin:dialog|message': () => 'Choose Folder',
     'plugin:dialog|open': () => '/d',
     grant_folder: ({ path }) => {
@@ -167,6 +172,12 @@ test('a header the sandbox grants alone asks for its folder, then reads the data
     const data = await readPairedData('/d/a+tlrc.HEAD', new File([], 'a'))
     expect(data?.size).toBe(2)
     expect(granted).toBe('/d')
+
+    // After a relaunch the backend restores the grant itself, without a prompt.
+    granted = ''
+    remembered = true
+    const again = await readPairedData('/d/b+tlrc.HEAD', new File([], 'b'))
+    expect(again?.size).toBe(2)
   } finally {
     scope.window = before
     scope.isTauri = undefined
