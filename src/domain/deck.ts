@@ -159,15 +159,22 @@ export async function stageDeck(
       if (!mesh.layers?.length) continue
       const saved = []
       for (const layer of mesh.layers) {
+        const stageLayer = async (partId: string, name: string, file: File) => {
+          const sha256 = await stageBlob(file)
+          parts.push({ kind: 'mesh-layer', id: partId, name, sha256 })
+          return partId
+        }
         const layerId = `${id}_${layer.id}`
-        parts.push({
-          kind: 'mesh-layer',
-          id: layerId,
-          name: layer.name,
-          sha256: await stageBlob(layer.file),
-        })
+        let url: string | string[]
+        if (Array.isArray(layer.file)) {
+          url = []
+          for (const [n, file] of layer.file.entries())
+            url.push(await stageLayer(`${layerId}_${n + 1}`, file.name, file))
+        } else {
+          url = await stageLayer(layerId, layer.name, layer.file)
+        }
         saved.push({
-          url: layerId,
+          url,
           name: layer.name,
           opacity: layer.opacity,
           visible: layer.visible,

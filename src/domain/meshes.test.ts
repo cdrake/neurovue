@@ -30,7 +30,7 @@ const layer = (file: File) => ({
 })
 
 test('a FreeSurfer map reaches NiiVue in its own units', async () => {
-  const source = await layerSource(layer(curvFile([2.5, -1, 0])))
+  const source = (await layerSource(layer(curvFile([2.5, -1, 0])))) as File
   expect(source.name).toBe('lh.thickness.mz3')
   expect([...new Float32Array(await source.arrayBuffer(), 16)]).toEqual([
     2.5, -1, 0,
@@ -38,9 +38,9 @@ test('a FreeSurfer map reaches NiiVue in its own units', async () => {
   await expect(layerSource(layer(curvFile([1, 2], 9)))).rejects.toThrow()
 
   const zipped = Bun.gzipSync(await curvFile([2.5, -1, 0]).arrayBuffer())
-  const fromZip = await layerSource(
+  const fromZip = (await layerSource(
     layer(new File([zipped], 'lh.thickness.gz')),
-  )
+  )) as File
   expect(await fromZip.arrayBuffer()).toEqual(await source.arrayBuffer())
 })
 
@@ -87,7 +87,7 @@ test('NiiVue gets compressed surfaces and layers unzipped', async () => {
   expect(await sphere.text()).toBe('contents')
   const pial = await meshSource({ ...zipped('lh.pial.gz'), color: [1, 1, 1] })
   expect(await pial.text()).toBe('contents')
-  const annot = await layerSource(zipped('lh.aparc.annot.gz'))
+  const annot = (await layerSource(zipped('lh.aparc.annot.gz'))) as File
   expect(await annot.text()).toBe('contents')
 })
 

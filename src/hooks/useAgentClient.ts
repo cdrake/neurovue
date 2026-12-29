@@ -412,16 +412,21 @@ export function ownMeshHandlers(
       ? []
       : ((await core().list_meshes({})) as { meshes: unknown[] }).meshes
   return {
+    load_mesh: async (params) => {
+      const replaced =
+        params.replace === true
+          ? shown().map((_, index) => actions().ownMesh(index)?.id)
+          : []
+      const result = await core().load_mesh(params)
+      // Once it is in: a failed load leaves the scene as it was.
+      for (const id of replaced) if (id) await actions().removeMeshes(id)
+      return result
+    },
     add_mesh_layer: async (params) => {
       const { mesh, url, ...look } = params
       const picked = pick(shown(), mesh, 'mesh', 0)
       const surface = actions().ownMesh(picked)
-      if (
-        !surface ||
-        isTract(surface) ||
-        typeof url !== 'string' ||
-        !/^https?:/i.test(url)
-      )
+      if (!surface || isTract(surface) || !isWebUrls(url))
         return core().add_mesh_layer(params)
       const { layer, rest } = await fetchLayer(url, look)
       // Meshes may have come or gone while it loaded.
@@ -472,10 +477,30 @@ export function ownMeshHandlers(
   }
 }
 
-/** The file at `url` as a surface layer with the look NeuroVue keeps, and the
- *  `rest` of the look, which only NiiVue has. */
+function isWebUrls(url: unknown): url is string | string[] {
+  const urls = Array.isArray(url) ? url : [url]
+  return (
+    urls.length > 0 &&
+    urls.every((one) => typeof one === 'string' && /^https?:/i.test(one))
+  )
+}
+
+async function fetchLayerFile(url: string): Promise<File> {
+  const response = await fetch(url)
+  if (!response.ok)
+    throw new Error(
+      `The layer at ${url} could not be loaded: HTTP ${response.status}`,
+    )
+  return new File(
+    [await response.arrayBuffer()],
+    safeDecodeURIComponent(new URL(url).pathname.split('/').pop() ?? ''),
+  )
+}
+
+/** The file at `url`, or a list of labels, as a surface layer with the look
+ *  NeuroVue keeps, and the `rest` of the look, which only NiiVue has. */
 export async function fetchLayer(
-  url: string,
+  url: string | string[],
   look: Record<string, unknown>,
 ): Promise<{ layer: SurfaceLayer; rest: Record<string, unknown> }> {
   const { name, colormap, opacity, ...rest } = look
@@ -490,23 +515,24 @@ export async function fetchLayer(
     delete rest.cal_min
     delete rest.cal_max
   }
-  const response = await fetch(url)
-  if (!response.ok)
-    throw new Error(
-      `The layer at ${url} could not be loaded: HTTP ${response.status}`,
+  const given = typeof name === 'string' ? name : ''
+  let layer: SurfaceLayer
+  if (Array.isArray(url)) {
+    layer = newLayer(
+      given || 'labels',
+      await Promise.all(url.map(fetchLayerFile)),
     )
-  const file = safeDecodeURIComponent(
-    new URL(url).pathname.split('/').pop() ?? '',
-  )
-  // The name's ending picks the reader, so a name given keeps the file's.
-  const ending = /\.[^.]+(\.gz)?$/i.exec(file)?.[0] ?? ''
-  const label =
-    typeof name !== 'string' || !name
-      ? file
-      : name.endsWith(ending)
-        ? name
-        : name + ending
-  const layer = newLayer(label, await response.arrayBuffer())
+  } else {
+    const file = await fetchLayerFile(url)
+    // The name's ending picks the reader, so a name given keeps the file's.
+    const ending = /\.[^.]+(\.gz)?$/i.exec(file.name)?.[0] ?? ''
+    const label = !given
+      ? file.name
+      : given.endsWith(ending)
+        ? given
+        : given + ending
+    layer = newLayer(label, new File([file], label))
+  }
   if (typeof colormap === 'string') layer.colormap = colormap
   if (typeof opacity === 'number') layer.opacity = opacity
   if (window) layer.window = window

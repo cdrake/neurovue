@@ -149,6 +149,8 @@ export interface StageSnapshot {
   meshId: (index: number) => string | undefined
   /** Where NiiVue has a mesh once mesh changes are applied, or -1. */
   meshIndex: (id: string) => Promise<number>
+  /** Whether a viewer with no volume has a mesh NeuroVue didn't load. */
+  hasAgentMeshes: () => boolean
   controls: Record<string, ControlValue>
   /** The live drawing's NIfTI bytes, when there is one. */
   drawing: (() => Promise<Uint8Array | null>) | null
@@ -271,6 +273,9 @@ interface NiivueStageProps {
   onSurfaceLayers?: (loaded: Record<string, SurfaceLayerAuto | Error>) => void
   /** These meshes, and so their layers, couldn't all be shown. */
   onMeshesFailed?: (meshes: readonly MeshLayer[], error: Error) => void
+  /** With no volume open, an agent's own meshes keep the viewer too. */
+  hasAgentMeshes?: boolean
+  onAgentMeshes?: (hasAgentMeshes: boolean) => void
   // Reports each loaded layer's world-space (mm) bounding box, keyed by item id,
   // so the UI can warn when an overlay doesn't share the base's space.
   onLayerExtents?: (
@@ -424,6 +429,10 @@ export interface NiiVueLike {
     listener: (event: CustomEvent<{ sliceType: number }>) => void,
   ): void
   addEventListener?(
+    type: 'meshLoaded' | 'meshRemoved',
+    listener: () => void,
+  ): void
+  addEventListener?(
     type: 'annotationChanged',
     listener: (event: CustomEvent<AnnotationChangedDetail>) => void,
   ): void
@@ -453,6 +462,10 @@ export interface NiiVueLike {
   removeEventListener?(
     type: 'sliceTypeChange',
     listener: (event: CustomEvent<{ sliceType: number }>) => void,
+  ): void
+  removeEventListener?(
+    type: 'meshLoaded' | 'meshRemoved',
+    listener: () => void,
   ): void
   removeEventListener?(
     type: 'change',
@@ -561,7 +574,7 @@ export interface NiiVueLike {
   setMesh?(meshIndex: number, options: NiiVueMeshDisplay): Promise<void>
   addMeshLayer?(
     meshIndex: number,
-    options: { url: File; name: string; opacity: number },
+    options: { url: File | File[]; name: string; opacity: number },
   ): Promise<unknown>
   removeMeshLayer?(meshIndex: number, layerIndex: number): Promise<unknown>
   setMeshLayerProperty?(
@@ -860,6 +873,8 @@ export function NiivueStage({
   onResolvedWindows,
   onSurfaceLayers,
   onMeshesFailed,
+  hasAgentMeshes = false,
+  onAgentMeshes,
   onLayerExtents,
   onViewModeChange,
   onRenderStatus,
@@ -997,7 +1012,8 @@ export function NiivueStage({
   const primaryItem = layers[0]?.item ?? item
   // Meshes with no volume still need a viewer; with volumes, adding a mesh
   // goes through the in-place mesh effect instead of a reload.
-  const isMeshOnly = layers.length === 0 && meshes.length > 0
+  const isMeshOnly =
+    layers.length === 0 && (meshes.length > 0 || hasAgentMeshes)
   const isRenderMode = viewMode === 'render'
   const isSlicesRender = isRenderMode && shading.renderMode === 'slices'
   const currentViewLabel = (
@@ -1050,6 +1066,7 @@ export function NiivueStage({
     let sliceTypeListener:
       | ((event: CustomEvent<{ sliceType: number }>) => void)
       | null = null
+    let meshListener: (() => void) | null = null
     let shadingListener:
       | ((event: CustomEvent<{ property: string; value: unknown }>) => void)
       | null = null
@@ -1209,6 +1226,15 @@ export function NiivueStage({
             onLocationChange?.(event.detail)
           }
           nv.addEventListener('locationChange', locationListener)
+          if (isMeshOnly) {
+            // After the sync, which is when one of ours gets its id.
+            meshListener = () =>
+              void meshSyncRef.current.then(() => {
+                if (!cancelled) onAgentMeshes?.(hasUnownedMesh(nv))
+              })
+            nv.addEventListener('meshLoaded', meshListener)
+            nv.addEventListener('meshRemoved', meshListener)
+          }
           // An agent's set_view changes NiiVue's layout directly. Follow it,
           // or the next new viewer (any layer change) brings the old one back.
           sliceTypeListener = (event) => {
@@ -1350,6 +1376,11 @@ export function NiivueStage({
         if (shadingListener) {
           localNv.removeEventListener?.('change', shadingListener)
         }
+        if (meshListener) {
+          localNv.removeEventListener?.('meshLoaded', meshListener)
+          localNv.removeEventListener?.('meshRemoved', meshListener)
+          onAgentMeshes?.(false)
+        }
         drawingSlices?.destroy()
         if (drawingSlicesRef.current === drawingSlices) {
           drawingSlicesRef.current = null
@@ -1369,7 +1400,14 @@ export function NiivueStage({
       }
       onLocationChange?.(null)
     }
-  }, [backend, layerLoadKey, primaryItem, isMeshOnly, onLocationChange])
+  }, [
+    backend,
+    layerLoadKey,
+    primaryItem,
+    isMeshOnly,
+    onLocationChange,
+    onAgentMeshes,
+  ])
 
   // Apply display changes in place. Recreating the NiiVue instance (as the
   // attach effect does) just to recolor or hide an atlas would re-import the
@@ -3020,6 +3058,8 @@ export function NiivueStage({
           await meshSyncRef.current
           return nvRef.current ? drawnMeshIndex(nvRef.current, id) : -1
         },
+        hasAgentMeshes: () =>
+          isMeshOnly && nvRef.current !== null && hasUnownedMesh(nvRef.current),
         controls: stageControlHint(stageControlsState),
         // A view still restoring has the last view's drawing on screen.
         drawing:
@@ -3154,6 +3194,10 @@ function meshDisplay(mesh: MeshLayer): NiiVueMeshDisplay {
 // NeuroVue's id for each NiiVue mesh it loaded; an agent can load its own, and
 // rename any. NiiVue edits a mesh in place, so the object stays the key.
 const ownMeshIds = new WeakMap<object, string>()
+
+function hasUnownedMesh(nv: NiiVueLike): boolean {
+  return nv.meshes?.some((mesh) => !ownMeshIds.has(mesh)) ?? false
+}
 
 function drawnMeshIndex(nv: NiiVueLike, id: string): number {
   return nv.meshes?.findIndex((mesh) => ownMeshIds.get(mesh) === id) ?? -1

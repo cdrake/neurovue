@@ -70,9 +70,10 @@ export interface BundleDocument {
     color?: number[]
     opacity?: number
     visible?: boolean
-    /** `url` is the layer's part. An unset range or colormap is automatic. */
+    /** `url` is the layer's part, or a list of label parts drawn as one layer.
+     *  An unset range or colormap is automatic. */
     layers?: Array<{
-      url?: string
+      url?: string | string[]
       name?: string
       opacity?: number
       visible?: boolean

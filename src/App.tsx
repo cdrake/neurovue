@@ -728,9 +728,12 @@ export function App(): JSX.Element {
   const [meshes, setMeshes] = useState<MeshLayer[]>([])
   const meshesRef = useRef(meshes)
   meshesRef.current = meshes
+  // Set while an agent's own meshes are in a viewer with no volume.
+  const [hasAgentMeshes, setHasAgentMeshes] = useState(false)
   onReplaceDatasetRef.current = () => {
     meshesRef.current = []
     setMeshes([])
+    setHasAgentMeshes(false)
   }
   const [surfaceAutos, setSurfaceAutos] = useState<
     Record<string, SurfaceLayerAuto>
@@ -742,9 +745,10 @@ export function App(): JSX.Element {
   const isSwappingDataset =
     isOpeningDataset && datasetRoot !== '' && manifest === null
   useEffect(() => {
-    if (items.length > 0 || meshes.length > 0) setIsWorkspaceVisible(true)
+    if (items.length > 0 || meshes.length > 0 || hasAgentMeshes)
+      setIsWorkspaceVisible(true)
     else if (!isBusyOpening) setIsWorkspaceVisible(false)
-  }, [items.length, meshes.length, isBusyOpening])
+  }, [items.length, meshes.length, hasAgentMeshes, isBusyOpening])
   const [isTerminalAvailable, setIsTerminalAvailable] = useState(false)
   const [isAppStoreEdition, setIsAppStoreEdition] = useState(false)
   const [isNiimathAvailable, setIsNiimathAvailable] = useState(false)
@@ -1044,6 +1048,7 @@ export function App(): JSX.Element {
     setOverlayIds(new Set())
     setAtlasId(null)
     setMeshes([])
+    setHasAgentMeshes(false)
     setNeuroflowRuns({})
     try {
       await closeDataset()
@@ -1345,7 +1350,12 @@ export function App(): JSX.Element {
     change: (current: MeshLayer[]) => MeshLayer[],
   ): Promise<number> {
     // Flushed, so the viewer's update is queued before it is waited for.
-    flushSync(() => setMeshes(change))
+    flushSync(() => {
+      // The viewer's own report may still be on its way, and without it this
+      // could close the viewer an agent just loaded a mesh into.
+      setHasAgentMeshes(stageSnapshotRef.current?.()?.hasAgentMeshes() ?? false)
+      setMeshes(change)
+    })
     return (await stageSnapshotRef.current?.()?.meshIndex(id)) ?? -1
   }
 
@@ -2594,7 +2604,10 @@ export function App(): JSX.Element {
   async function openDropped(paths: string[]): Promise<void> {
     const plan = planDrop(paths)
     const isEmpty =
-      items.length === 0 && meshes.length === 0 && !isOpeningDataset
+      items.length === 0 &&
+      meshes.length === 0 &&
+      !hasAgentMeshes &&
+      !isOpeningDataset
     const here = isEmpty ? plan.datasets[0] : undefined
     try {
       for (const path of plan.datasets.slice(here ? 1 : 0)) {
@@ -2847,7 +2860,8 @@ export function App(): JSX.Element {
                         layer.url
                           ? [
                               {
-                                id: layer.url,
+                                url: layer.url,
+                                name: layer.name,
                                 opacity: layer.opacity ?? 1,
                                 visible: layer.visible !== false,
                                 colormap: layer.colormap,
@@ -3931,6 +3945,8 @@ export function App(): JSX.Element {
                       onResolvedWindows={handleResolvedWindows}
                       onSurfaceLayers={handleSurfaceLayers}
                       onMeshesFailed={handleMeshesFailed}
+                      hasAgentMeshes={hasAgentMeshes && !isSwappingDataset}
+                      onAgentMeshes={setHasAgentMeshes}
                       onViewModeChange={setViewMode}
                       onRenderStatus={setRenderStatus}
                       onViewer={handleViewer}

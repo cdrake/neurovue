@@ -24,8 +24,9 @@ export interface MeshLayer {
 export interface SurfaceLayer {
   id: string
   name: string
-  /** The file as opened. */
-  file: File
+  /** The file as opened, or FreeSurfer labels drawn as one layer. One label
+   *  in a list is still a region; on its own NiiVue reads it as a map. */
+  file: File | File[]
   opacity: number
   visible: boolean
   /** Unset means automatic, as for volumes. */
@@ -198,12 +199,12 @@ function newMesh(name: string, bytes: ArrayBuffer, index: number): MeshLayer {
   }
 }
 
-export function newLayer(name: string, bytes: ArrayBuffer): SurfaceLayer {
+export function newLayer(name: string, file: File | File[]): SurfaceLayer {
   nextLayerId += 1
   return {
     id: `layer-${nextLayerId}`,
     name,
-    file: new File([bytes], name),
+    file,
     opacity: 1,
     visible: true,
   }
@@ -271,7 +272,7 @@ export function placeSurfaceFiles(
     const mesh = next[index]
     next[index] = {
       ...mesh,
-      layers: [...(mesh.layers ?? []), newLayer(name, bytes)],
+      layers: [...(mesh.layers ?? []), newLayer(name, new File([bytes], name))],
     }
     added.push(name)
   }
@@ -320,10 +321,20 @@ export async function meshSource(mesh: MeshLayer): Promise<File> {
 
 /** The layer as NiiVue reads it. Its curv reader rescales to 0..1, so those
  *  files go in as MZ3 scalars, which keep their units (mm for thickness). */
-export async function layerSource(layer: SurfaceLayer): Promise<File> {
-  const bytes = await unzipped(layer.name, layer.file)
+export async function layerSource({
+  name,
+  file,
+}: Pick<SurfaceLayer, 'name' | 'file'>): Promise<File | File[]> {
+  if (Array.isArray(file))
+    return Promise.all(
+      file.map(
+        async (label) =>
+          new File([await unzipped(label.name, label)], label.name),
+      ),
+    )
+  const bytes = await unzipped(name, file)
   if (magicOf(bytes) !== CURV_MAGIC)
-    return isZipped(layer.name) ? new File([bytes], layer.name) : layer.file
+    return isZipped(name) ? new File([bytes], name) : file
   const curv = new DataView(bytes)
   const count = bytes.byteLength < 15 ? 0 : curv.getUint32(3)
   const frames = count && curv.getUint32(11)
@@ -335,7 +346,7 @@ export async function layerSource(layer: SurfaceLayer): Promise<File> {
   mz3.setUint32(8, count, true)
   for (let i = 0; i < count * frames; i++)
     mz3.setFloat32(16 + 4 * i, curv.getFloat32(15 + 4 * i), true)
-  return new File([mz3.buffer], `${layer.name}.mz3`)
+  return new File([mz3.buffer], `${name}.mz3`)
 }
 
 /** The automatic look for a layer's values (one per vertex, first frame). */
@@ -465,6 +476,12 @@ export function meshColorFromHex(hex: string): [number, number, number] {
   ]
 }
 
+/** A layer as a bundle's document has it: `url` is its part, or its labels'. */
+type SavedLayer = Omit<SurfaceLayer, 'id' | 'name' | 'file'> & {
+  url: string | string[]
+  name?: string
+}
+
 /**
  * A bundle's meshes, in its saved draw order and with their saved look. Each
  * keeps its part id as its mesh id, the id the step's document links it by.
@@ -474,18 +491,30 @@ export async function readBundleMeshes(
   resources: ReadonlyArray<{ id: string; data: string; label?: string }>,
   display: ReadonlyArray<
     Pick<MeshLayer, 'id' | 'color' | 'opacity' | 'visible'> & {
-      layers?: ReadonlyArray<Omit<SurfaceLayer, 'name' | 'file'>>
+      layers?: readonly SavedLayer[]
     }
   >,
   read: typeof readMeshLayer = readMeshLayer,
 ): Promise<MeshLayer[]> {
-  const readLayer = async (
-    part: { data: string; label?: string },
-    saved: Omit<SurfaceLayer, 'name' | 'file'>,
-  ): Promise<SurfaceLayer> => {
+  const readPart = async (id: string): Promise<File | undefined> => {
+    const part = resources.find((candidate) => candidate.id === id)
+    if (!part) return undefined
     const { file, name } = await read(`${bundlePath}/${part.data}`, 0)
-    const label = part.label ?? name
-    return { ...saved, name: label, file: new File([file], label) }
+    return new File([file], part.label ?? name)
+  }
+  const readLayer = async ({
+    url,
+    name = 'labels',
+    ...look
+  }: SavedLayer): Promise<SurfaceLayer[]> => {
+    if (typeof url === 'string') {
+      const file = await readPart(url)
+      return file ? [{ ...look, id: url, name: file.name, file }] : []
+    }
+    const files = (await Promise.all(url.map(readPart))).filter(
+      (file) => file !== undefined,
+    )
+    return files.length > 0 ? [{ ...look, id: url[0], name, file: files }] : []
   }
   const ordered = display.flatMap((look) => {
     const resource = resources.find((candidate) => candidate.id === look.id)
@@ -504,12 +533,7 @@ export async function readBundleMeshes(
         color,
         opacity,
         visible,
-        layers: await Promise.all(
-          (look.layers ?? []).flatMap((saved) => {
-            const part = resources.find(({ id }) => id === saved.id)
-            return part ? [readLayer(part, saved)] : []
-          }),
-        ),
+        layers: (await Promise.all((look.layers ?? []).map(readLayer))).flat(),
       }
     }),
   )
