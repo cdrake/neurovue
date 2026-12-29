@@ -139,3 +139,36 @@ test('detached data is read from where its header says', () =>
       7, 8,
     ])
   }))
+
+test('a header the sandbox grants alone asks for its folder, then reads the data', async () => {
+  const scope = globalThis as { window?: unknown; isTauri?: boolean }
+  const before = scope.window
+  let granted = ''
+  const replies: Record<string, (args: { path: string }) => unknown> = {
+    read_volume_file: () => {
+      if (!granted) throw new Error('Operation not permitted')
+      return new Uint8Array([1, 2]).buffer
+    },
+    folder_to_grant: () => '/d',
+    'plugin:dialog|message': () => 'Choose Folder',
+    'plugin:dialog|open': () => '/d',
+    grant_folder: ({ path }) => {
+      granted = path
+    },
+  }
+  scope.isTauri = true
+  scope.window = {
+    __TAURI_INTERNALS__: {
+      invoke: async (command: string, args: { path: string }) =>
+        replies[command](args),
+    },
+  }
+  try {
+    const data = await readPairedData('/d/a+tlrc.HEAD', new File([], 'a'))
+    expect(data?.size).toBe(2)
+    expect(granted).toBe('/d')
+  } finally {
+    scope.window = before
+    scope.isTauri = undefined
+  }
+})

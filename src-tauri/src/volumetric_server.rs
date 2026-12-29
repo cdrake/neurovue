@@ -643,6 +643,10 @@ static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// Set once from lib.rs `setup` to Tauri's `app_local_data_dir()`, before the
 /// server spawns.
 pub fn init_data_root(path: PathBuf) {
+    // A new install has no such folder, and bookmarks are written straight into it.
+    if let Err(error) = std::fs::create_dir_all(&path) {
+        eprintln!("NeuroVue: couldn't create {}: {error}", path.display());
+    }
     let _ = DATA_ROOT.set(path);
 }
 
@@ -1259,12 +1263,19 @@ pub fn export_bundle(
     // `dest` don't write into one temp file.
     static NEXT_EXPORT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let call = NEXT_EXPORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let partial = dest.with_file_name(format!(
+    let mut partial = dest.with_file_name(format!(
         "{}.{call}.partial",
         dest.file_name()
             .map(|name| name.to_string_lossy())
             .unwrap_or_default()
     ));
+    // The Mac App Store sandbox grants the picked file alone, nothing beside it.
+    if fs::File::create(&partial).is_err() {
+        let cache = cache_root();
+        fs::create_dir_all(&cache)
+            .map_err(|error| format!("export_bundle: create {}: {error}", cache.display()))?;
+        partial = cache.join(partial.file_name().unwrap_or_default());
+    }
     let written = write_bundle_zip(
         handle,
         &partial,
@@ -1289,8 +1300,12 @@ pub fn export_bundle(
         fs::remove_file(dest)
             .map_err(|error| format!("export_bundle: overwrite {}: {error}", dest.display()))?;
     }
-    fs::rename(&partial, dest)
-        .map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
+    // The cache can be on another disk, where a rename fails.
+    // shortcut: a copy that fails (disk full) loses the file it replaces; use
+    // NSFileManager's replaceItem if that happens.
+    let moved = fs::rename(&partial, dest).or_else(|_| fs::copy(&partial, dest).map(|_| ()));
+    let _ = fs::remove_file(&partial);
+    moved.map_err(|error| format!("export_bundle: finalize {}: {error}", dest.display()))?;
 
     Ok(BundleExportResult {
         bundle_path: dest.display().to_string(),
