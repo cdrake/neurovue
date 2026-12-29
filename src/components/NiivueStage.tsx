@@ -267,7 +267,8 @@ interface NiivueStageProps {
   // item id), including auto-seeded defaults — so the UI can show the effective
   // threshold/range instead of a bare "auto".
   onResolvedWindows?: (windows: Record<string, ResolvedWindow>) => void
-  /** Each surface layer's automatic look by id, or why it couldn't load. */
+  /** Each surface layer's automatic look by id, or why it, or a surface,
+   *  couldn't load. */
   onSurfaceLayers?: (loaded: Record<string, SurfaceLayerAuto | Error>) => void
   /** These meshes, and so their layers, couldn't all be shown. */
   onMeshesFailed?: (meshes: readonly MeshLayer[], error: Error) => void
@@ -2355,8 +2356,14 @@ export function NiivueStage({
       if (nvRef.current !== nv) return
       try {
         const added: Record<string, SurfaceLayerAuto | Error> = {}
-        const loaded = await syncMeshes(nv, meshes, loadedMeshesRef.current)
-        for (const [index, mesh] of meshes.entries()) {
+        const loaded = await syncMeshes(
+          nv,
+          meshes,
+          loadedMeshesRef.current,
+          added,
+        )
+        const shown = meshes.filter(({ id }) => !(added[id] instanceof Error))
+        for (const [index, mesh] of shown.entries()) {
           loaded[index] = await syncLayers(
             nv,
             index,
@@ -3141,11 +3148,13 @@ const ownMeshIds = new WeakMap<object, string>()
 // Bring NiiVue's meshes in line with `meshes` and return them as loaded, their
 // layers still to sync. `nv.meshes[i]` stays `meshes[i]`: only what changed is
 // removed, added or restyled, unless NiiVue's list is no longer ours (an agent
-// changed it, or a load failed), which reloads them all.
-async function syncMeshes(
+// changed it, or a sync failed), which reloads them all. One NiiVue can't
+// display is left out and its error put in `failed`.
+export async function syncMeshes(
   nv: NiiVueLike,
   meshes: readonly MeshLayer[],
   loaded: readonly MeshLayer[],
+  failed: Record<string, unknown>,
 ): Promise<MeshLayer[]> {
   const drawn = nv.meshes ?? []
   const stale = staleMeshes(
@@ -3180,17 +3189,18 @@ async function syncMeshes(
         name: mesh.name,
         ...meshDisplay(mesh),
       })
-      const added = nv.meshes?.[shown.length]
-      if (added) ownMeshIds.set(added, mesh.id)
-      // NiiVue drops `visible` when it loads a mesh, so hide it afterwards.
-      if (!mesh.visible) await nv.setMesh?.(shown.length, meshDisplay(mesh))
     } catch (error) {
-      throw new Error(
+      failed[mesh.id] = new Error(
         `Couldn't display ${mesh.name}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       )
+      continue
     }
+    const added = nv.meshes?.[shown.length]
+    if (added) ownMeshIds.set(added, mesh.id)
+    // NiiVue drops `visible` when it loads a mesh, so hide it afterwards.
+    if (!mesh.visible) await nv.setMesh?.(shown.length, meshDisplay(mesh))
     shown.push({ ...mesh, layers: [] })
   }
   return shown
