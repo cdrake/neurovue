@@ -3890,18 +3890,6 @@ export function App(): JSX.Element {
                     onShow={(index) => void showDeckStep(index)}
                   />
                 ) : null}
-                {viewMode === 'render' &&
-                selected &&
-                shading.renderMode !== 'slices' ? (
-                  <WheelBadge
-                    planeLabel={
-                      renderWheelMode === 'clip-plane'
-                        ? activeClipPlane?.label
-                        : undefined
-                    }
-                    onZoom={() => setRenderWheelMode('zoom')}
-                  />
-                ) : null}
                 <div className="nv-viewers">
                   <div
                     className={`nv-viewer ${paneLayout ? 'is-focused' : ''}`}
@@ -3909,6 +3897,18 @@ export function App(): JSX.Element {
                       order: paneLayout?.order.indexOf(paneLayout.focus) ?? 0,
                     }}
                   >
+                    {viewMode === 'render' &&
+                    selected &&
+                    shading.renderMode !== 'slices' ? (
+                      <WheelBadge
+                        planeLabel={
+                          renderWheelMode === 'clip-plane'
+                            ? activeClipPlane?.label
+                            : undefined
+                        }
+                        onZoom={() => setRenderWheelMode('zoom')}
+                      />
+                    ) : null}
                     <NiivueStage
                       activeClipPlaneId={activeClipPlaneId}
                       backend={backend}

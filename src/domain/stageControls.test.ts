@@ -464,3 +464,33 @@ test('a pane that narrows past one tool row folds the tools, and widening unfold
   draw(1200)
   expect(buttons.ids).toContain('draw')
 })
+
+test('stacked colorbars push the slice sliders up, side by side ones do not', () => {
+  const slidersTop = (width: number, height: number, colorbars: number) => {
+    const sliders = new FakeSliders((spec) => spec.width ?? 0)
+    const controls = new StageControls({
+      metrics: { glyphs: new Map() },
+    } as never)
+    Object.assign(controls, {
+      buttons: new FakeButtons((spec) => spec.width ?? 60),
+      segmenteds: new FakeSegmenteds(
+        (spec) => 60 * (spec.segments?.length ?? 0),
+      ),
+      sliders,
+      controls: { requestRedraw() {}, drawOverlay() {} },
+      countColorbars: () => colorbars,
+    })
+    const planes = [{ axis: 'axial', label: 'Axial', value: 1, max: 9 }]
+    controls.update({ ...phone, drawing: null, planes } as never, {} as never)
+    controls.drawOverlay({
+      bounds: { width: width * 2, height: height * 2 },
+      dpr: 2,
+    } as OverlayFrame)
+    return sliders.getLayout('slice-axial')?.y ?? Number.NaN
+  }
+  // An iPad's viewer in portrait, then in landscape.
+  expect(slidersTop(680, 1200, 1) - slidersTop(680, 1200, 2)).toBeGreaterThan(
+    20,
+  )
+  expect(slidersTop(850, 740, 2)).toBe(slidersTop(850, 740, 1))
+})
