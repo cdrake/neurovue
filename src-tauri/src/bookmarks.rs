@@ -4,7 +4,8 @@
 //! this is a no-op.
 use objc2::runtime::Bool;
 use objc2_foundation::{
-    NSData, NSString, NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, NSURL,
+    NSData, NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSString,
+    NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, NSURL,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -113,6 +114,21 @@ pub fn folder_to_grant(path: &Path) -> Option<PathBuf> {
     std::fs::read_dir(folder)
         .is_err()
         .then(|| folder.to_path_buf())
+}
+
+/// A new folder on `dest`'s disk to build its replacement in, which the sandbox
+/// lets us rename over a picked file. The caller removes it.
+pub fn replacement_dir(dest: &Path) -> Option<PathBuf> {
+    NSFileManager::defaultManager()
+        .URLForDirectory_inDomain_appropriateForURL_create_error(
+            NSSearchPathDirectory::ItemReplacementDirectory,
+            NSSearchPathDomainMask::UserDomainMask,
+            Some(&file_url(dest)),
+            true,
+        )
+        .ok()?
+        .path()
+        .map(|path| PathBuf::from(path.to_string()))
 }
 
 /// Bookmarks `path` after it opened, while the sandbox still grants it.

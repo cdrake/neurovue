@@ -78,7 +78,7 @@ libc = "0.2"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSData", "NSError"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray", "NSData", "NSError", "NSFileManager", "NSPathUtilities"] }
 
 # A second launch (double-clicking a .nvb while NeuroVue runs) hands its file to
 # the running app; macOS does this itself through RunEvent::Opened.

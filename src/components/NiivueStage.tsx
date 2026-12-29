@@ -163,6 +163,8 @@ async function canvasThumbnail(nv: NiiVueLike | null): Promise<Blob | null> {
   // Mid-update NiiVue can't draw, and the bundle would have no picture.
   await nv?.whenUpdatesSettle?.()
   const image = nv?.getCanvasImage?.()
+  // Without a redraw, WebKit can leave an older frame on screen after this read.
+  nv?.drawScene()
   if (!image) return null
   const full = new OffscreenCanvas(image.width, image.height)
   full.getContext('2d')?.putImageData(image, 0, 0)
