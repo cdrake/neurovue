@@ -107,7 +107,7 @@ fn run_niimath_task_blocking(
     argv.push(output_path.display().to_string());
 
     let program = sidecar_binary("niimath")?;
-    let output = Command::new(&program)
+    let output = background_command(&program)
         .args(&argv)
         .output()
         .map_err(|error| format!("niimath: failed to spawn {}: {error}", program.display()))?;
@@ -291,6 +291,20 @@ pub(crate) fn sidecar_binary(name: &str) -> Result<PathBuf, String> {
     Err(format!(
         "sidecar_binary: could not find bundled sidecar \"{name}\""
     ))
+}
+
+/// A command for a console program that opens no window. A windowed app has no
+/// console to share, so Windows would open one for each child.
+pub(crate) fn background_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 fn runtime_binary_dirs() -> Result<Vec<PathBuf>, String> {

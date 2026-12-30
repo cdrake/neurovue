@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Child;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -176,7 +176,7 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, child: &mut Option<Child>, port: u16) {
     state.port.store(port, Ordering::SeqCst);
     let roots = std::env::join_paths(allowed_roots(app)).unwrap_or_default();
     let spawned = crate::niimath::sidecar_binary("neurovue-mcp").and_then(|program| {
-        Command::new(program)
+        crate::niimath::background_command(program)
             .env("NEUROVUE_MCP_PORT", port.to_string())
             // Only the preferred port is worth waiting for: a NeuroVue that
             // just quit frees it within seconds; a fallback is either free or not.
