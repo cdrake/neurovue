@@ -11,8 +11,8 @@ README's "AI agents (MCP)" section.
 AI agent (Claude Code, …)
    │  MCP over HTTP: http://127.0.0.1:4242/mcp
    ▼
-neurovue-mcp sidecar (mcp-server/main.ts)
-   │  startServer() from @niivue/nv-mcp/server
+agent server, inside the app (mcp-server/main.ts on QuickJS)
+   │  buildServer() and Bridge from @niivue/nv-mcp/server
    │    ├─ NiiVue core tools (load_volume, where_am_i, …)     ← niivue repo
    │    └─ extension "neurovue" (open_path, load_tracts, …)   ← this repo
    │
@@ -31,10 +31,10 @@ Rust host: agent_resolve_path, file reads, volumetric server
 `@niivue/nv-mcp` is maintained in the niivue repo and has two sides.
 
 - **The server side** (`@niivue/nv-mcp/server`):
-  - `startServer()` runs the MCP endpoint and registers the core tools. They
+  - `buildServer()` makes the MCP server and registers the core tools. They
     drive any NiiVue view: loading, colormaps, crosshair, clipping, meshes,
     screenshots and so on.
-  - It also runs a **bridge** that browser windows connect to. Each connection
+  - A **`Bridge`** keeps track of the browser windows that connect. Each connection
     is a **tab** with an id, and every tool takes an optional `tab` argument
     to choose which window it acts on.
   - Apps add tools of their own through an **`Extension`**. An extension gets
@@ -51,12 +51,20 @@ attaching a client.
 
 ## What NeuroVue adds
 
-- **`mcp-server/main.ts`**:
-  - Calls `startServer({ extensions: [neurovue], … })` with one extension named
-    `neurovue`.
-  - `bun build --compile` (`scripts/build-mcp-server.cjs`) turns it into the
-    `neurovue-mcp` sidecar. Tauri starts the sidecar only while View → Allow
-    AI Agents is on.
+- **`mcp-server/`**:
+  - `server.ts` defines one extension named `neurovue`, and `main.ts` passes it
+    to `buildServer()`. `quickjs.ts` supplies the few browser functions that
+    QuickJS lacks.
+  - `bun run build-mcp-server` bundles it into one script,
+    `src-tauri/binaries/neurovue-mcp.js`, which is compiled into the app. Bun is
+    only a build tool here; the app doesn't ship it.
+- **`src-tauri/src/mcp_server.rs`**:
+  - Runs that script on [QuickJS](https://github.com/quickjs-ng/quickjs) (through
+    `rquickjs`), on a thread of the app, only while View → Allow AI Agents is on.
+  - Owns the listener on 127.0.0.1: `/mcp` for agents and `/app` for NeuroVue's
+    windows. It refuses `/mcp` calls that come from a web page.
+  - Each call gets one JSON answer. There is no progress stream, a client's
+    cancel has no effect, and several calls in one request are refused.
 - **Tool definitions as NeuroFlow documents**:
   - Each NeuroVue tool is a JSON document in `mcp-server/tools/*.neuroflow.json`.
   - `mcp-server/neuroflow.ts` turns each document into an MCP tool using the
@@ -77,7 +85,7 @@ attaching a client.
   - NeuroVue makes a new viewer whenever the dataset or its layers change, so
     the hook sends each core call to the viewer shown at the time.
 - **The Rust host (`src-tauri/src/mcp.rs`)**:
-  - Starts and stops the sidecar, and saves the on/off setting in `mcp.json`.
+  - Starts and stops the server, and saves the on/off setting in `mcp.json`.
   - `open_window` opens a new window that connects as a new tab, and
     `focus_window` brings a window to the front. `use_tab` only picks the tab
     later calls go to; it doesn't raise the window, and `screenshot` refuses
@@ -89,14 +97,15 @@ attaching a client.
     (NeuroFlow RFC 0009 §5.4). Paths the person picks in the native dialogs
     skip this check.
   - The Mac App Store build leaves the agent server out (the `agents` Cargo
-    feature): Bun links the system ICU, which App Review rejects as a non-public
-    API (guideline 2.5.1).
+    feature) until it has been checked in the sandbox on a Mac. Its first version
+    was a Bun program, which App Review rejected for linking the system ICU, a
+    non-public API (guideline 2.5.1).
 
 ## How a call flows
 
 Take `open_path { tab: "a1b2c3d4", path: "/Users/…/sub-01" }`:
 
-1. The agent sends the call to the sidecar.
+1. The agent sends the call to the server.
 2. The `neurovue` extension calls
    `context.answer('neurovue.open_path', { path }, { tab })`, and the bridge
    sends it to that window over its WebSocket.
@@ -125,7 +134,7 @@ own handler.
    id, typed inputs, a `neuroflow/mcp` block, and a `neuroflow/usage` block
    with known failures.
 2. Import it in `mcp-server/neuroflow.ts` (`DOCUMENTS`) and add a
-   `register(...)` call in `mcp-server/main.ts` that forwards to a
+   `register(...)` call in `mcp-server/server.ts` that forwards to a
    `neurovue.*` method.
 3. Handle that method in `src/hooks/useAgentClient.ts`, and send any disk path
    through `agentPath` so the host checks it.
@@ -173,11 +182,8 @@ locally installed `neuroflow-mcp`. Nothing is bundled.
 
 ## Platform notes
 
-- **macOS and Windows**: the sidecar ships in the app bundle and installer.
-- **Linux**: only .deb and .rpm are built (`src-tauri/tauri.linux.conf.json`).
-  The AppImage packager, linuxdeploy, can't handle the bun-compiled sidecar
-  because `ldd` exits 1 on it.
-- **iOS**: the sidecar isn't bundled (`tauri.ios.conf.json`).
+- **macOS, Windows and Linux**: the server is part of the app's own program.
+- **iOS**: there is no agent server.
 - **Hidden windows**: WebKit would pause a covered or hidden window, which
   would then stop answering, so background throttling is off. nv-mcp's
   screenshot tool still refuses while a window is hidden.

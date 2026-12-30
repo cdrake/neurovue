@@ -70,8 +70,7 @@ function makeappx() {
 const packer = makeappx() // before the build, which is long
 
 if (!process.argv.includes('--no-build')) {
-  // The features scripts/build-mas.sh leaves out, except agents: only Apple
-  // rejects that sidecar.
+  // The features scripts/build-mas.sh leaves out, except agents.
   run('bun', [
     'x',
     'tauri',
@@ -88,11 +87,6 @@ fs.rmSync(layout, { recursive: true, force: true })
 const files = {
   'neurovue.exe': path.join(release, 'neurovue.exe'),
   'niimath.exe': path.join(tauri, 'binaries', `niimath-${triple}.exe`),
-  'neurovue-mcp.exe': path.join(
-    tauri,
-    'binaries',
-    `neurovue-mcp-${triple}.exe`,
-  ),
   'resources/mni152.nii.gz': path.join(tauri, 'resources/mni152.nii.gz'),
 }
 for (const name of ['StoreLogo', 'Square44x44Logo', 'Square150x150Logo']) {

@@ -1,5 +1,5 @@
 # Fails unless the installers in a bundle folder, and every .exe the .msi
-# installs (the app and its sidecars), are signed, trusted and timestamped.
+# installs (the app and niimath), are signed, trusted and timestamped.
 # Usage: scripts/verify-windows.ps1 src-tauri/target/release/bundle
 param([Parameter(Mandatory)][string]$Bundle)
 
@@ -17,7 +17,7 @@ $install = Start-Process msiexec -Wait -PassThru -ArgumentList @(
 )
 if ($install.ExitCode -ne 0) { throw "msiexec exited with $($install.ExitCode)" }
 $installed = @(Get-ChildItem $unpacked -Recurse -Filter *.exe)
-foreach ($name in 'neurovue.exe', 'neurovue-mcp.exe', 'niimath.exe') {
+foreach ($name in 'neurovue.exe', 'niimath.exe') {
   if ($installed.Name -notcontains $name) { throw "$name isn't in the .msi" }
 }
 

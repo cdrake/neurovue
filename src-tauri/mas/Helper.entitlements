@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- niimath and neurovue-mcp run in the app's sandbox; App Review allows a
+<!-- niimath runs in the app's sandbox; App Review allows a
      helper only these two entitlements. -->
 <dict>
   <key>com.apple.security.app-sandbox</key>

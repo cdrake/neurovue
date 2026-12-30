@@ -345,7 +345,7 @@ function neuroVueHandlers(actions: () => NeuroVueAgentActions): Handlers {
 /**
  * A path from an agent, resolved by the host: absolute, followed through
  * symlinks, and inside the folders agents may open (NeuroFlow RFC 0009 §5.4).
- * The host refuses anything else, so this is the guard, not the sidecar.
+ * The host refuses anything else, so this is the guard, not the server.
  */
 function agentPath(
   params: Record<string, unknown>,
