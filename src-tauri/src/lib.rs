@@ -16,6 +16,8 @@ pub mod headless;
 // and window commands stay for the UI and file drops.
 #[cfg_attr(not(feature = "agents"), allow(dead_code))]
 mod mcp;
+#[cfg(all(desktop, feature = "agents"))]
+mod mcp_server;
 #[cfg(all(desktop, feature = "pipelines"))]
 mod neuroflow;
 #[cfg(all(desktop, feature = "pipelines"))]

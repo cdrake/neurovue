@@ -167,7 +167,7 @@ manually. Download the installers from the run's artifacts.
 ### Signed Windows build
 
 The `Release (Windows)` workflow (`.github/workflows/release-windows.yml`) runs
-for `v*` tags, or manually. It signs the app, the sidecars and both installers
+for `v*` tags, or manually. It signs the app, niimath and both installers
 with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
 and uploads them as `neurovue-Windows-signed`. GitHub signs in to Azure with
 OIDC, so there is no stored password or key. It skips until this is set up:
@@ -196,8 +196,7 @@ updates, so it needs no certificate. The script's header has the values Partner
 Center gives the app and how to test the package first. Its version is the app's
 with 1 added to the first number (0.2.21 is 1.2.21.0): the Store refuses a leading 0.
 
-There is no AppImage (`src-tauri/tauri.linux.conf.json`): linuxdeploy can't
-bundle the bun-compiled `neurovue-mcp` sidecar, since `ldd` fails on it.
+There is no AppImage (`src-tauri/tauri.linux.conf.json`).
 
 The Tauri host starts a local server and the viewer asks the host for its URL.
 In browser-only Vite development, the app falls back to
@@ -271,7 +270,7 @@ Claude asks before it first uses each NeuroVue tool: choose Always allow.
 Use port 4243 to drive a dev build. If the port is taken, NeuroVue moves to
 the next free one (up to 9 above) and Help → Connect AI Agents… shows it.
 
-The server is `mcp-server/main.ts`: the NiiVue tools from
+The server is `mcp-server/`, which runs inside the app: the NiiVue tools from
 [`@niivue/nv-mcp`](https://www.npmjs.com/package/@niivue/nv-mcp), which the
 NiiVue repo maintains, plus NeuroVue's own:
 
@@ -303,8 +302,8 @@ its remedy. The documents pass neuroflow-spec's validator.
 
 Each NeuroVue window connects to the server as one tab with its own dataset, so
 an agent can open several windows and drive each by its tab id. `tauri dev` and
-`tauri build` compile the server with `bun build --compile` into the
-`neurovue-mcp` sidecar; `bun run build-mcp-server --force` rebuilds it.
+`tauri build` bundle the server into a script that is compiled into the app;
+`bun run build-mcp-server` rebuilds it.
 [docs/mcp.md](docs/mcp.md) describes how the NiiVue and NeuroVue halves fit
 together, and [demo/codex](demo/codex/README.md) has Codex drive two windows.
 

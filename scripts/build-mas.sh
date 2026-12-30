@@ -18,10 +18,9 @@ work=$(mktemp -d)
 # Quick Look extensions sign with the identity in beforeBuildCommand; the app
 # itself is signed below, not by Tauri.
 cd "$root"
-# No agent sidecar: Bun links the system ICU, which App Review rejects (2.5.1).
+# No agent server yet: it is still to be checked in the sandbox on a Mac.
 bunx tauri build --target "$target" --bundles app --no-sign --config '{
-  "build": {"beforeBuildCommand": "bun run ensure-niimath && bun run build-quicklook && bun run build"},
-  "bundle": {"externalBin": ["binaries/niimath"]}
+  "build": {"beforeBuildCommand": "bun run ensure-niimath && bun run build-quicklook && bun run build"}
 }' -- --no-default-features
 
 app="$root/src-tauri/target/$target/release/bundle/macos/NeuroVue.app"
