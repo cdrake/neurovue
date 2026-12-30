@@ -80,6 +80,20 @@ Then, for each release, after the signed build:
 scripts/notarize-mac.sh <profile>  # staples the .app, rebuilds the .dmg around it, staples that
 ```
 
+### Checking a PR on macOS
+
+GitHub's hosted Macs are often unavailable, so CI doesn't build on macOS. From a
+checkout on a Mac, with `gh` signed in and rustup installed:
+
+```sh
+bun .github/scripts/local-macos.ts <pr-number>
+```
+
+It builds the PR's latest commit, runs the Rust tests and posts the result on the
+PR as `local-macos`. Run it again after each push. Without a Mac at hand, run the
+`Build` workflow on the PR's branch with **macos** ticked:
+`gh workflow run build.yml --ref <branch> -f macos=true`.
+
 ### Finder Quick Look
 
 The macOS app ships two Quick Look extensions (`src-tauri/quicklook/`). One is
@@ -142,12 +156,13 @@ Xcode 27's SwiftPM hides the Swift functions Tauri's Rust code calls. swift-rs
 
 ### Linux and Windows
 
-Tauri doesn't cross-compile installers, so each OS builds on its own runner.
+Tauri doesn't cross-compile installers, so each OS builds on its own machine:
+macOS on a Mac (see [Checking a PR on macOS](#checking-a-pr-on-macos)), the
+others on GitHub's runners.
 The `Build` workflow (`.github/workflows/build.yml`) builds unsigned installers
-on macOS (universal .dmg), Linux (.deb, .rpm) and Windows (.msi,
-NSIS .exe), and runs lint, typecheck and the Rust tests. It runs on pushes and
-PRs to `main` and can also be run manually. Download the installers from the run's
-artifacts.
+on Linux (.deb, .rpm) and Windows (.msi, NSIS .exe), and runs lint, typecheck
+and the Rust tests. It runs on pushes and PRs to `main` and can also be run
+manually. Download the installers from the run's artifacts.
 
 ### Signed Windows build
 

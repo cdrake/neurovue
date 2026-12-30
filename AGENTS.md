@@ -23,7 +23,11 @@ bun run tauri:dev   # desktop app
 bun tauri ios build # iOS (see iOS notes)
 ```
 
-CI runs all the tests above: run them before calling a change done. Installs,
+CI runs all the tests above, but not on macOS: run them before calling a change
+done. macOS-only code (Rust behind `target_os`, Swift, Objective-C) is never
+compiled in CI, so before a PR merges run `bun .github/scripts/local-macos.ts <pr>`
+on a Mac, again after each push. It posts the `local-macos` status on the PR's
+head commit. Installs,
 cargo fetches and the iOS build need network and write outside the repo
 (Xcode's DerivedData), so a sandboxed agent (Codex's default) must run them
 with network and full access.
