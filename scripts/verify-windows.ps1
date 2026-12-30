@@ -27,8 +27,12 @@ foreach ($file in $msi + $setup + $installed) {
   $stamped = $null -ne $signature.TimeStamperCertificate
   $ok = $signature.Status -eq 'Valid' -and $stamped
   if (-not $ok) { $bad++ }
+  # Only the signer's name, since the workflow's log is public.
+  $signer = if ($signature.SignerCertificate) {
+    $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
+  } else { 'no signer' }
   Write-Output ('{0} {1}: {2}, timestamped: {3}, {4}' -f $(if ($ok) { 'ok  ' } else { 'FAIL' }),
-    $file.Name, $signature.Status, $stamped, $signature.SignerCertificate.Subject)
+    $file.Name, $signature.Status, $stamped, $signer)
 }
 Remove-Item $unpacked -Recurse -Force
 if ($bad) { throw "$bad file(s) not properly signed" }
