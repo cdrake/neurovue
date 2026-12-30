@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { StatusTone } from '../domain/desktop'
 
 // A Mac offering a file over the network (Send to iPad; see
 // src-tauri/src/receive.rs). Nothing is uploaded until the person accepts;
@@ -19,18 +20,24 @@ export interface SendOffer {
 
 const OFFER_EVENT = 'neurovue-send-offered'
 const OFFER_CLOSED_EVENT = 'neurovue-send-offer-closed'
+const LOST_EVENT = 'neurovue-send-lost'
 
 /**
  * The offer waiting for an answer, if any, and how to answer it. `lastFrom`
  * is who sent the last accepted file, where a drawing goes back to.
  */
-export function useSendOffer(enabled: boolean): {
+export function useSendOffer(
+  enabled: boolean,
+  setStatus: (message: string, tone: StatusTone) => void,
+): {
   offer: SendOffer | null
   answer: (accept: boolean) => void
   lastFrom: string | null
 } {
   const [offer, setOffer] = useState<SendOffer | null>(null)
   const [lastFrom, setLastFrom] = useState<string | null>(null)
+
+  const acceptedRef = useRef<SendOffer | null>(null)
 
   useEffect(() => {
     if (!enabled) return
@@ -42,6 +49,15 @@ export function useSendOffer(enabled: boolean): {
       listen<string>(OFFER_CLOSED_EVENT, (event) =>
         setOffer((current) => (current?.id === event.payload ? null : current)),
       ),
+      // Only the last one accepted: a retry may have brought an earlier one.
+      listen<string>(LOST_EVENT, (event) => {
+        const lost = acceptedRef.current
+        if (lost?.id !== event.payload) return
+        setStatus(
+          `${lost.name} didn't arrive from ${lost.from}. Ask for it to be sent again.`,
+          'error',
+        )
+      }),
     ]
     for (const subscription of subscriptions) {
       void subscription
@@ -55,16 +71,24 @@ export function useSendOffer(enabled: boolean): {
       cancelled = true
       for (const unlisten of unlisteners) unlisten()
     }
-  }, [enabled])
+  }, [enabled, setStatus])
 
   const answer = useCallback(
     (accept: boolean) => {
       if (!offer) return
       setOffer(null)
-      if (accept) setLastFrom(offer.from)
+      if (accept) {
+        acceptedRef.current = offer
+        setLastFrom(offer.from)
+        // Nothing arrives until the sender confirms too.
+        setStatus(
+          `Confirm the code on ${offer.from} to receive ${offer.name}…`,
+          'action',
+        )
+      }
       void invoke('answer_send_offer', { id: offer.id, accept }).catch(() => {})
     },
-    [offer],
+    [offer, setStatus],
   )
 
   return { offer, answer, lastFrom }

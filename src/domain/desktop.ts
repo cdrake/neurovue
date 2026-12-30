@@ -11,8 +11,8 @@ import { keepPickedFile } from './openedFiles'
 
 export type Backend = 'webgl2' | 'webgpu'
 
-/** How the footer status line presents a message. */
-export type StatusTone = 'info' | 'success' | 'error'
+/** How the footer status line presents a message; `action` asks for a step. */
+export type StatusTone = 'info' | 'success' | 'action' | 'error'
 export type Axis = 'axial' | 'coronal' | 'sagittal'
 
 export interface WorldRect {

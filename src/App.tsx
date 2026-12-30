@@ -493,6 +493,8 @@ export function App(): JSX.Element {
     promoteRecent,
     onReplaceDataset: () => onReplaceDatasetRef.current(),
   })
+  // An error or a request keeps the bar until the next action, so the passing notes give way.
+  const statusHoldsBar = statusTone === 'error' || statusTone === 'action'
   // What researchers call this dataset: its BIDS name, else its folder name.
   // The bundled sample gets a plain label instead of its path inside the app.
   const isSampleDataset = useMemo(
@@ -2567,7 +2569,7 @@ export function App(): JSX.Element {
   }, [isStartupResolved])
 
   // A Mac offering a file over the network waits on the person's answer.
-  const sendOffer = useSendOffer(!isViewerWindow)
+  const sendOffer = useSendOffer(!isViewerWindow, setStatus)
   // Each volume that arrived in a bundle → its entry there, which a drawing
   // made on it names so the Mac that sent it can find the original.
   const drawingBasesRef = useRef(new Map<string, DrawingBase>())
@@ -4298,9 +4300,7 @@ export function App(): JSX.Element {
         </section>
       ) : null}
 
-      <footer
-        className={`nv-status${statusTone === 'error' ? ' has-error' : ''}`}
-      >
+      <footer className={`nv-status${statusHoldsBar ? ' is-held' : ''}`}>
         {/* One stable live region: swapping roles on the fly is announced
             unreliably, so errors stay "status" and say "Error:" instead. */}
         <span
@@ -4322,8 +4322,7 @@ export function App(): JSX.Element {
           ) : null}
           {status}
         </span>
-        {/* An error keeps the bar until the next action, so the passing notes give way. */}
-        {warmStatus && statusTone !== 'error' ? (
+        {warmStatus && !statusHoldsBar ? (
           <span className="nv-warm-status">
             {warmProgress?.active ? (
               <LoaderCircle size={12} />
@@ -4333,7 +4332,7 @@ export function App(): JSX.Element {
             {warmStatus}
           </span>
         ) : null}
-        {locationStatus && statusTone !== 'error' ? (
+        {locationStatus && !statusHoldsBar ? (
           <span className="nv-location-status" title={locationReadout?.string}>
             <Crosshair size={12} />
             {locationStatus}

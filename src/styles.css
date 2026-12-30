@@ -138,6 +138,8 @@ button {
 
 .nv-topbar {
   padding: 0 14px;
+  /* Its menus hang over the stage's controls (up to 20), under the drawers (40). */
+  z-index: 30;
 }
 
 .is-windowed .nv-topbar {
@@ -216,15 +218,22 @@ button {
 }
 
 /* Errors stay put until the next action, so make them read as errors. */
-.nv-status.has-error {
+.nv-status.is-held {
   flex-wrap: wrap;
 }
 
 .nv-status .nv-status-message.is-error {
   color: var(--danger);
+}
+
+.nv-status .nv-status-message.is-action {
+  color: var(--ink);
+}
+
+.nv-status.is-held .nv-status-message {
   font-weight: 600;
-  /* An error is the one note worth reading whole: it wraps, and takes its own
-     row above the disclaimer when they don't fit side by side (iPhone). */
+  /* Worth reading whole: it wraps, and takes its own row above the disclaimer
+     when they don't fit side by side (iPhone). */
   flex: 1 1 16rem;
   padding: 6px 0;
   line-height: 1.25;
