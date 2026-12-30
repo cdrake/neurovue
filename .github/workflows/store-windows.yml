@@ -34,19 +34,28 @@ jobs:
           MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
           MSIX_PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_NAME }}
         run: node scripts/build-msix.cjs
-      # Registered from its unpacked files, which Developer Mode allows for any
-      # identity, so this also covers a package made for the Store.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: neurovue-Windows-store
+          path: src-tauri/target/release/bundle/msix/*.msix
+          if-no-files-found: error
+      # A test package installs as it will on a PC. One made for the Store can't
+      # until it is signed, so its unpacked files are registered instead.
       - name: Start it as a package
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
-          New-Item $key -Force | Out-Null
-          Set-ItemProperty $key AllowDevelopmentWithoutDevLicense 1 -Type DWord
-          $manifest = Resolve-Path src-tauri\target\release\msix\AppxManifest.xml
-          Add-AppxPackage -Register $manifest
-          $name = ([xml](Get-Content $manifest)).Package.Identity.Name
-          $family = (Get-AppxPackage $name).PackageFamilyName
+          $release = Resolve-Path src-tauri\target\release
+          $identity = ([xml](Get-Content $release\msix\AppxManifest.xml)).Package.Identity
+          if ($identity.Publisher -match 'OID\.2\.25\.') {
+            Add-AppxPackage -AllowUnsigned (Get-Item $release\bundle\msix\*.msix).FullName
+          } else {
+            $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+            New-Item $key -Force | Out-Null
+            Set-ItemProperty $key AllowDevelopmentWithoutDevLicense 1 -Type DWord
+            Add-AppxPackage -Register $release\msix\AppxManifest.xml
+          }
+          $family = (Get-AppxPackage $identity.Name).PackageFamilyName
           Start-Process "shell:AppsFolder\$family!NeuroVue"
           Start-Sleep 20
           Get-Process | Where-Object Name -Match 'neurovue|msedgewebview2|conhost' |
@@ -54,8 +63,3 @@ jobs:
           if (-not (Get-Process neurovue -ErrorAction SilentlyContinue)) {
             throw 'NeuroVue did not stay open'
           }
-      - uses: actions/upload-artifact@v6
-        with:
-          name: neurovue-Windows-store
-          path: src-tauri/target/release/bundle/msix/*.msix
-          if-no-files-found: error
