@@ -465,7 +465,10 @@ impl CltProbe {
 }
 
 fn python_version(path: &Path) -> Option<String> {
-    let output = Command::new(path).arg("--version").output().ok()?;
+    let output = crate::niimath::background_command(path)
+        .arg("--version")
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }

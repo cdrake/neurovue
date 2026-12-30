@@ -187,6 +187,15 @@ Windows 11 SDK, run `az login` with an account that has the same role, set the
 three `AZURE_SIGNING_*` variables, then run
 `bunx tauri build --config src-tauri/tauri.windows-sign.conf.json`.
 
+### Microsoft Store package
+
+`node scripts/build-msix.cjs` makes the `.msix` for the Microsoft Store, on Windows
+with the Windows 11 SDK; the `Microsoft Store package` workflow does the same. This
+edition leaves out the terminal and Pipelines. The Store signs it and delivers its
+updates, so it needs no certificate. The script's header has the values Partner
+Center gives the app and how to test the package first. Its version is the app's
+with 1 added to the first number (0.2.21 is 1.2.21.0): the Store refuses a leading 0.
+
 There is no AppImage (`src-tauri/tauri.linux.conf.json`): linuxdeploy can't
 bundle the bun-compiled `neurovue-mcp` sidecar, since `ldd` fails on it.
 

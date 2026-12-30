@@ -1,0 +1,65 @@
+name: Microsoft Store package
+
+# Builds the .msix to upload in Partner Center (scripts/build-msix.cjs) and keeps
+# it as an artifact; nothing is published. Unsigned: the Store signs it. The
+# variables come from the app's Product identity page there; without them the
+# package only suits a test. A PR runs it only when it changes the packaging.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/store-windows.yml
+      - scripts/build-msix.cjs
+      - src-tauri/msix/**
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    name: Package
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - name: Build and pack
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_NAME }}
+        run: node scripts/build-msix.cjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: neurovue-Windows-store
+          path: src-tauri/target/release/bundle/msix/*.msix
+          if-no-files-found: error
+      # A test package installs as it will on a PC. One made for the Store can't
+      # until it is signed, so its unpacked files are registered instead.
+      - name: Start it as a package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Resolve-Path src-tauri\target\release
+          $identity = ([xml](Get-Content $release\msix\AppxManifest.xml)).Package.Identity
+          if ($identity.Publisher -match 'OID\.2\.25\.') {
+            Add-AppxPackage -AllowUnsigned (Get-Item $release\bundle\msix\*.msix).FullName
+          } else {
+            $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+            New-Item $key -Force | Out-Null
+            Set-ItemProperty $key AllowDevelopmentWithoutDevLicense 1 -Type DWord
+            Add-AppxPackage -Register $release\msix\AppxManifest.xml
+          }
+          $family = (Get-AppxPackage $identity.Name).PackageFamilyName
+          Start-Process "shell:AppsFolder\$family!NeuroVue"
+          Start-Sleep 20
+          Get-Process | Where-Object Name -Match 'neurovue|msedgewebview2|conhost' |
+            Format-Table Name, Id, MainWindowTitle, Path
+          if (-not (Get-Process neurovue -ErrorAction SilentlyContinue)) {
+            throw 'NeuroVue did not stay open'
+          }

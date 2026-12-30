@@ -235,7 +235,15 @@ impl NeuroflowState {
         if Self::live(&mut slot).is_some() {
             return Ok(());
         }
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        // Windows would open a console window for it (niimath.rs's background_command,
+        // which neurovue-web doesn't have).
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = command
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
