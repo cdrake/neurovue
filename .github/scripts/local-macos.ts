@@ -1,20 +1,17 @@
-// Runs CI's Build (macOS) job on this Mac for a PR, then reports it.
+// Builds and tests a PR on this Mac, then reports it: the macOS check for PRs.
 //
-// Hosted macOS arm64 runners are often out of capacity, so the CI job can sit
-// queued and get cancelled. This runs the same steps (install, universal tauri
-// build, cargo test, the .dmg exists) in a throwaway worktree at the PR head,
-// posts a `local-macos` commit status on that head, and on success adds the
-// skip-macos label, removing it first if it is already there so the `labeled`
-// event re-runs CI's gate against the new status. CI skips its macOS build only
-// when the label and a successful status on the head are both present, so a
-// later push (a new head without the status) builds on macOS again.
+// CI builds on macOS only when asked by hand, because hosted macOS arm64 runners
+// are often out of capacity. This runs the steps of its Build (macOS) job
+// (install, universal tauri build, cargo test, the .dmg exists) in a throwaway
+// worktree at the PR head and posts a `local-macos` commit status on that head.
+// A later push is a new head without the status, so run this again before merging.
 //
-// Needs write access to cdrake/neurovue (statuses and labels). It runs the PR's
-// code (install scripts, build scripts, tests) as you; a fork PR is refused
-// unless --reviewed=<sha> names the head commit you read. Signing variables are
-// dropped so the build is unsigned, like CI's.
+// Needs write access to cdrake/neurovue (statuses). It runs the PR's code
+// (install scripts, build scripts, tests) as you; a fork PR is refused unless
+// --reviewed=<sha> names the head commit you read. Signing variables are dropped
+// so the build is unsigned, like CI's.
 //
-// Usage: bun .github/scripts/local-macos.ts <pr-number> [--no-label] [--reviewed=<sha>]
+// Usage: bun .github/scripts/local-macos.ts <pr-number> [--reviewed=<sha>]
 
 import {
   existsSync,
@@ -27,18 +24,16 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // Pinned, so a fork clone's origin or gh default repo cannot misdirect the
-// fetch, the status or the label.
+// fetch or the status.
 const REPO = 'cdrake/neurovue'
-const LABEL = 'skip-macos'
 const TARGET = 'universal-apple-darwin'
 
 const pr = process.argv[2]
-const addLabel = !process.argv.includes('--no-label')
 const reviewed =
   process.argv.find((a) => a.startsWith('--reviewed='))?.slice(11) ?? ''
 if (!pr || !/^\d+$/.test(pr)) {
   console.error(
-    'usage: bun .github/scripts/local-macos.ts <pr-number> [--no-label] [--reviewed=<sha>]',
+    'usage: bun .github/scripts/local-macos.ts <pr-number> [--reviewed=<sha>]',
   )
   process.exit(2)
 }
@@ -189,22 +184,6 @@ if (final) {
     console.error(
       `local-macos: could not post the status: ${(e as Error).message}`,
     )
-  }
-}
-if (ok && addLabel) {
-  // Re-adding a label that is already there fires no event, so take it off
-  // first: the labeled event then re-runs the gate against this status.
-  const labels = out([...pull, 'labels', '-q', '.labels[].name']).split('\n')
-  const edit = (flag: string) =>
-    run(['gh', 'pr', 'edit', pr, '-R', REPO, flag, LABEL])
-  if (
-    (labels.includes(LABEL) && !edit('--remove-label')) ||
-    !edit('--add-label')
-  ) {
-    console.error(
-      `local-macos: passed, but re-adding ${LABEL} failed, so CI will still build on macOS; remove and add it by hand`,
-    )
-    ok = false
   }
 }
 console.log(

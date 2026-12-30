@@ -1,18 +1,20 @@
 name: Build
 
-# Builds the NeuroVue desktop app on macOS, Linux and Windows and runs its
-# lint, typecheck and Rust tests. Unsigned: this proves every platform builds.
-# release-windows.yml signs the Windows installers.
+# Builds the NeuroVue desktop app on Linux and Windows (and macOS when asked, see
+# build-macos) and runs its lint, typecheck and Rust tests. Unsigned: this proves
+# the app builds. release-windows.yml signs the Windows installers.
 
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build on a GitHub-hosted Mac (may find none free)
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
     branches: [main]
-    # labeled/unlabeled let the skip-macos label cancel or restore the macOS build.
-    # Adding or removing any label restarts the run (cancel-in-progress below).
-    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -122,40 +124,14 @@ jobs:
           path: ${{ matrix.bundle }}
           if-no-files-found: error
 
-  # A PR skips the macOS build when labeled skip-macos AND its head commit has a
-  # passing local-macos status from bun .github/scripts/local-macos.ts <pr>, which
-  # runs the same steps on this Mac (hosted macOS arm64 runners are often out of
-  # capacity). The status is per commit, so a later push builds on macOS again.
-  # Pushes to main always build.
-  macos-gate:
-    # Only labelled PRs; skipped elsewhere, its empty output builds on macOS.
-    if: contains(github.event.pull_request.labels.*.name, 'skip-macos')
-    runs-on: ubuntu-latest
-    permissions:
-      statuses: read
-    outputs:
-      skip: ${{ steps.check.outputs.skip }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          REPO: ${{ github.repository }}
-        run: |
-          # An API error reads as no local pass, so macOS builds.
-          state=$(gh api "repos/$REPO/commits/$SHA/status" \
-            -q '.statuses[] | select(.context == "local-macos") | .state' || true)
-          skip=false
-          [ "$state" = success ] && skip=true
-          echo "local-macos=${state:-none} skip=$skip"
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-
+  # Off unless a manual run ticks `macos`: hosted macOS arm64 runners are often
+  # out of capacity, and GitHub cancels a job that waits 15 minutes for one. The
+  # everyday macOS check is the local-macos status that
+  # bun .github/scripts/local-macos.ts <pr> posts from a Mac.
   # The build matrix's steps for macOS; keep the two in step (and local-macos.ts).
   build-macos:
     name: Build (macOS)
-    needs: macos-gate
-    # !cancelled(): a skipped or failed gate must not skip the build.
-    if: ${{ !cancelled() && needs.macos-gate.outputs.skip != 'true' }}
+    if: inputs.macos
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
