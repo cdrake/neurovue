@@ -211,18 +211,19 @@ pub(crate) fn live_port(app: &tauri::AppHandle) -> Option<u16> {
         .map(|listener| listener.port)
 }
 
-/// The page's answer to the offer it was shown.
+/// The page's answer to the offer it was shown; false if that offer is gone.
 #[tauri::command]
-pub(crate) fn answer_send_offer(app: tauri::AppHandle, id: String, accept: bool) {
+pub(crate) fn answer_send_offer(app: tauri::AppHandle, id: String, accept: bool) -> bool {
     let Some(receiver) = app.try_state::<Arc<Receiver>>() else {
-        return;
+        return false;
     };
     let mut pending = lock(&receiver.pending);
     if pending.as_ref().is_some_and(|offer| offer.id == id) {
         if let Some(offer) = pending.take() {
-            let _ = offer.answer.send(accept);
+            return offer.answer.send(accept).is_ok();
         }
     }
+    false
 }
 
 /// Clears the offer and closes its prompt however the request ends,
@@ -342,8 +343,7 @@ async fn upload(
     Path(token): Path<String>,
     body: Body,
 ) -> StatusCode {
-    let found = lock(&receiver.uploads).remove(&token);
-    let Some(upload) = found.filter(|upload| upload.expires > Instant::now()) else {
+    let Some(upload) = lock(&receiver.uploads).remove(&token) else {
         return StatusCode::NOT_FOUND;
     };
     let mut guard = UploadGuard {
@@ -351,6 +351,9 @@ async fn upload(
         offer: upload.offer,
         arrived: false,
     };
+    if upload.expires <= Instant::now() {
+        return StatusCode::NOT_FOUND;
+    }
     let _background = crate::background::BackgroundTask::begin("Receive");
     if let Err(error) = tokio::fs::create_dir_all(&receiver.inbox).await {
         eprintln!("NeuroVue receive: inbox: {error}");

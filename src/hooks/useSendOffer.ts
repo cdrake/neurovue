@@ -22,6 +22,9 @@ const OFFER_EVENT = 'neurovue-send-offered'
 const OFFER_CLOSED_EVENT = 'neurovue-send-offer-closed'
 const LOST_EVENT = 'neurovue-send-lost'
 
+const lostMessage = ({ name, from }: SendOffer): string =>
+  `${name} didn't arrive from ${from}. Ask for it to be sent again.`
+
 /**
  * The offer waiting for an answer, if any, and how to answer it. `lastFrom`
  * is who sent the last accepted file, where a drawing goes back to.
@@ -52,11 +55,7 @@ export function useSendOffer(
       // Only the last one accepted: a retry may have brought an earlier one.
       listen<string>(LOST_EVENT, (event) => {
         const lost = acceptedRef.current
-        if (lost?.id !== event.payload) return
-        setStatus(
-          `${lost.name} didn't arrive from ${lost.from}. Ask for it to be sent again.`,
-          'error',
-        )
+        if (lost?.id === event.payload) setStatus(lostMessage(lost), 'error')
       }),
     ]
     for (const subscription of subscriptions) {
@@ -80,13 +79,19 @@ export function useSendOffer(
       if (accept) {
         acceptedRef.current = offer
         setLastFrom(offer.from)
-        // Nothing arrives until the sender confirms too.
-        setStatus(
-          `Confirm the code on ${offer.from} to receive ${offer.name}…`,
-          'action',
-        )
       }
-      void invoke('answer_send_offer', { id: offer.id, accept }).catch(() => {})
+      void invoke<boolean>('answer_send_offer', { id: offer.id, accept })
+        .catch(() => false)
+        .then((taken) => {
+          if (!accept) return
+          // Nothing arrives until the sender confirms too.
+          if (taken)
+            setStatus(
+              `Confirm the code on ${offer.from} to receive ${offer.name}…`,
+              'action',
+            )
+          else setStatus(lostMessage(offer), 'error')
+        })
     },
     [offer, setStatus],
   )
