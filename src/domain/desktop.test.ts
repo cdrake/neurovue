@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test'
-import { absolutizeServerUrls, timeoutSignal } from './desktop'
+import {
+  absolutizeServerUrls,
+  type DesktopItem,
+  isBundledSampleDataset,
+  timeoutSignal,
+} from './desktop'
 
 // Behind Neurodesk's proxy the page base is /user/<name>/neurovue/.
 const base = 'https://hub.example/user/ada/neurovue/'
@@ -54,4 +59,20 @@ test('timeoutSignal aborts where AbortSignal.timeout is missing (WebKit < 16)', 
   } finally {
     if (native) Object.defineProperty(AbortSignal, 'timeout', native)
   }
+})
+
+test('only the shipped template is the sample, not an imported mni152', () => {
+  const items = [{ id: 'mni152' }] as DesktopItem[]
+  for (const root of [
+    '/Applications/NeuroVue.app/Contents/Resources/resources',
+    '/var/containers/Bundle/Application/X/NeuroVue.app/assets/resources',
+  ]) {
+    expect(isBundledSampleDataset(items, root)).toBe(true)
+  }
+  expect(
+    isBundledSampleDataset(
+      items,
+      '/Users/x/Library/Application Support/org.neurovue.app/imports/mni152-1/data',
+    ),
+  ).toBe(false)
 })
