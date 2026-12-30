@@ -13,15 +13,24 @@ function loadReopenLast(): boolean {
   }
 }
 
+/** Windows entries saved by older versions start with `\\?\`, which the server no
+ *  longer sends; without it they match what reopening them records. */
+export function withoutVerbatimPrefix(path: string): string {
+  return path
+    .replace(/^\\\\\?\\UNC\\/, '\\\\')
+    .replace(/^\\\\\?\\(?=[A-Za-z]:)/, '')
+}
+
 function loadRecentDatasets(): string[] {
   try {
     const raw = window.localStorage.getItem(RECENT_DATASETS_KEY)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter(
+    const paths = parsed.filter(
       (entry): entry is string => typeof entry === 'string' && entry.length > 0,
     )
+    return [...new Set(paths.map(withoutVerbatimPrefix))]
   } catch {
     return []
   }

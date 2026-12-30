@@ -3917,6 +3917,8 @@ function layerLoadSignature(layer: NiivueRenderLayer): string {
 export function styleAnnotations(nv: NiiVueLike, dpr: number): void {
   // Overlapping shapes stay separate, as drawn.
   nv.annotationMergedGroups = []
+  // Areas come from the outline itself, not a count of the voxels inside it.
+  nv.annotationAreaIsGeometric = true
   // NeuroVue's ruler look: hairline ticks every mm, text along the line, sized in CSS px.
   nv.rulerTickWidth = 1
   nv.rulerTickLength = 6 * dpr

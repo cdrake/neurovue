@@ -391,7 +391,7 @@ pub(crate) fn mcp_status(app: AppHandle) -> McpStatus {
 #[tauri::command]
 pub(crate) fn agent_resolve_path(app: AppHandle, path: String) -> Result<String, String> {
     let path = PathBuf::from(crate::normalize_local_path(&path));
-    resolve_in_roots(&path, &allowed_roots(&app)).map(|path| path.display().to_string())
+    resolve_in_roots(&path, &allowed_roots(&app)).map(|path| crate::shown_path(&path))
 }
 
 pub(crate) fn resolve_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {

@@ -48,7 +48,7 @@ pub(crate) struct NiimathTaskResult {
 
 #[tauri::command]
 pub(crate) fn validate_niimath_mask_path(path: String) -> Result<String, String> {
-    validate_nifti_path("maskPath", &path).map(|path| path.display().to_string())
+    validate_nifti_path("maskPath", &path).map(|path| crate::shown_path(&path))
 }
 
 #[tauri::command]
@@ -155,8 +155,8 @@ fn run_niimath_task_blocking(
 
     Ok(NiimathTaskResult {
         operation: request.operation,
-        source_path: source_path.display().to_string(),
-        output_path: output_path.display().to_string(),
+        source_path: crate::shown_path(&source_path),
+        output_path: crate::shown_path(&output_path),
         volume_id,
         argv,
         stdout,
@@ -185,13 +185,13 @@ fn validate_nifti_path(label: &str, value: &str) -> Result<PathBuf, String> {
     if !path.is_file() {
         return Err(format!(
             "run_niimath_task: {label} is not a file: {}",
-            path.display()
+            crate::shown_path(&path)
         ));
     }
     if !is_nifti_path(&path) {
         return Err(format!(
             "run_niimath_task: {label} must be .nii or .nii.gz: {}",
-            path.display()
+            crate::shown_path(&path)
         ));
     }
     Ok(path)
