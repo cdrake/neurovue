@@ -16,6 +16,7 @@ import {
   type TerminalExit,
   writeTerminal,
 } from '../domain/terminal'
+import { withoutVerbatimPrefix } from '../hooks/useRecentDatasets'
 
 const INTERPRETER_KEY = 'neurovue.pythonInterpreter.v1'
 const BROWSE_VALUE = '__browse__'
@@ -29,7 +30,9 @@ const TERMINAL_THEME = {
 
 function loadPersistedInterpreter(): string {
   try {
-    return window.localStorage.getItem(INTERPRETER_KEY) ?? ''
+    return withoutVerbatimPrefix(
+      window.localStorage.getItem(INTERPRETER_KEY) ?? '',
+    )
   } catch {
     return ''
   }

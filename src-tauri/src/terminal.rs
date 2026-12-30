@@ -301,7 +301,7 @@ fn inspect_interpreter(path: &str) -> Result<PythonInterpreter, String> {
     })?;
     Ok(PythonInterpreter {
         label: interpreter_label(&canonical, &version, "manual"),
-        path: canonical.display().to_string(),
+        path: crate::shown_path(&canonical),
         version,
         source: "manual".to_string(),
     })
@@ -328,7 +328,7 @@ fn push_interpreter(
     };
     interpreters.push(PythonInterpreter {
         label: interpreter_label(&canonical, &version, source),
-        path: canonical.display().to_string(),
+        path: crate::shown_path(&canonical),
         version,
         source: source.to_string(),
     });
@@ -489,7 +489,7 @@ fn interpreter_label(path: &Path, version: &str, source: &str) -> String {
         "manual" => " (custom)",
         _ => "",
     };
-    format!("Python {version}{tag} \u{2014} {}", path.display())
+    format!("Python {version}{tag} \u{2014} {}", crate::shown_path(path))
 }
 
 fn apply_terminal_env(
@@ -519,7 +519,7 @@ fn apply_terminal_env(
     }
 
     if let Some(root) = dataset_root {
-        cmd.env("NEUROVUE_DATASET_ROOT", root.display().to_string());
+        cmd.env("NEUROVUE_DATASET_ROOT", crate::shown_path(root));
     }
     cmd.env("NEUROVUE_CACHE_ROOT", cache_root.display().to_string());
     cmd.env("NEUROVUE_SERVER_URL", server_url);

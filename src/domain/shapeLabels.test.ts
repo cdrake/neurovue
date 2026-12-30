@@ -63,6 +63,30 @@ test('a closed shape is labelled with its area; an arrow is not', () => {
   expect(areaLabel(shape('arrow'), volume)).toBeNull()
 })
 
+test('a geometric area is exact, not a count of voxels', () => {
+  const box = {
+    ...shape('rectangle'),
+    polygons: [
+      {
+        outer: [
+          { x: 1.2, y: 1.2 },
+          { x: 5.7, y: 1.2 },
+          { x: 5.7, y: 3.7 },
+          { x: 1.2, y: 3.7 },
+        ],
+        holes: [],
+      },
+    ],
+    shape: {
+      type: 'rectangle',
+      start: { x: 1.2, y: 1.2 },
+      end: { x: 5.7, y: 3.7 },
+    },
+  } as VectorAnnotation
+  expect(areaLabel(box, volume, true)).toBe('Area: 11.3 mm²')
+  expect(areaLabel(box, volume)).not.toBe('Area: 11.3 mm²')
+})
+
 test('only no label or an area label is automatic', () => {
   expect(isAutoLabel(undefined)).toBe(true)
   expect(isAutoLabel('Area: 16.0 mm²')).toBe(true)

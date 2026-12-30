@@ -55,8 +55,7 @@ pub fn server_info(
         url: server.url.clone(),
         port: server.port,
         volume_count: volumetric_server::volume_count(server),
-        dataset_root: volumetric_server::dataset_root(server)
-            .map(|path| path.display().to_string()),
+        dataset_root: volumetric_server::dataset_root(server).map(|path| shown_path(&path)),
         cache_root: volumetric_server::cache_root().display().to_string(),
         bids_name: bids.as_ref().and_then(|info| info.name.clone()),
         bids_version: bids.as_ref().and_then(|info| info.bids_version.clone()),
@@ -72,6 +71,27 @@ pub fn server_info(
 pub fn normalize_local_path(raw: &str) -> String {
     let without_scheme = raw.strip_prefix("file://").unwrap_or(raw);
     percent_decode(without_scheme)
+}
+
+/// `path` as people write it, for the page and for messages. On Windows
+/// `canonicalize` returns `\\?\C:\data` or `\\?\UNC\server\share`; the prefix
+/// means nothing to a person, and std adds it back when a long path needs it.
+pub fn shown_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if !cfg!(windows) {
+        return text;
+    }
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return text;
+    };
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return format!(r"\\{share}");
+    }
+    // Only a drive path: `\\?\Volume{...}` has no shorter form.
+    if rest.as_bytes().get(1) == Some(&b':') {
+        return rest.to_string();
+    }
+    text
 }
 
 pub fn percent_decode(input: &str) -> String {
@@ -325,15 +345,13 @@ pub fn open_dataset_at_path(
     root: &Path,
 ) -> Result<DatasetOpenResult, String> {
     let volume_count = volumetric_server::open_dataset_root(server, root)?;
-    let dataset_root = volumetric_server::dataset_root(server)
-        .unwrap_or_else(|| root.to_path_buf())
-        .display()
-        .to_string();
+    let dataset_root =
+        shown_path(&volumetric_server::dataset_root(server).unwrap_or_else(|| root.to_path_buf()));
     let bids = volumetric_server::bids_dataset_info(server);
     let opened_file = root
         .is_file()
         .then(|| root.canonicalize().unwrap_or_else(|_| root.to_path_buf()))
-        .map(|path| path.display().to_string());
+        .map(|path| shown_path(&path));
 
     Ok(DatasetOpenResult {
         url: server.url.clone(),
@@ -406,4 +424,28 @@ pub fn converted_volume_path(name: &str) -> Option<std::path::PathBuf> {
         folder.push(sanitize_share_name(&source_name.to_string_lossy()));
     }
     Some(folder.join(sanitize_share_name(name.file_name()?.to_str()?)))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::shown_path;
+    use std::path::Path;
+
+    #[test]
+    fn shown_path_drops_the_verbatim_prefix() {
+        for (path, shown) in [
+            (r"\\?\C:\data\sub-01", r"C:\data\sub-01"),
+            (r"\\?\UNC\server\share\data", r"\\server\share\data"),
+            (r"C:\data", r"C:\data"),
+            (r"\\server\share", r"\\server\share"),
+            (r"\\?\Volume{1}\data", r"\\?\Volume{1}\data"),
+        ] {
+            assert_eq!(shown_path(Path::new(path)), shown);
+        }
+        // What the page is given opens again.
+        let real = std::env::temp_dir().canonicalize().unwrap();
+        let shown = shown_path(&real);
+        assert!(!shown.starts_with(r"\\?\"), "{shown}");
+        assert_eq!(Path::new(&shown).canonicalize().unwrap(), real);
+    }
 }

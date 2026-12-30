@@ -1,3 +1,4 @@
+use crate::dataset::shown_path;
 use axum::{
     extract::{Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -745,7 +746,7 @@ pub fn open_dataset_root(handle: &ServerHandle, root: &std::path::Path) -> Resul
     if !root.is_dir() && !is_file_source {
         return Err(format!(
             "open_dataset_root: not a directory or NIfTI file: {}",
-            root.display()
+            shown_path(&root)
         ));
     }
     // Directory for cache keys / sidecar sweep / derivatives — a file's parent.
@@ -762,7 +763,7 @@ pub fn open_dataset_root(handle: &ServerHandle, root: &std::path::Path) -> Resul
         if stats.total_discovered == 0 {
             return Err(format!(
                 "open_dataset_root: no .nii or .nii.gz files found under {}",
-                root.display()
+                shown_path(&root)
             ));
         }
         return Err(format!(
@@ -891,8 +892,8 @@ fn derived_volume_entry(
         derived_from: source.map(|volume| volume.id.clone()),
         derivation: Some(VolumeDerivation {
             operation,
-            source_path: source_path.display().to_string(),
-            output_path: output_path.display().to_string(),
+            source_path: shown_path(source_path),
+            output_path: shown_path(output_path),
         }),
     }
 }
@@ -910,13 +911,13 @@ pub fn register_overlay_volume(
     if !overlay_path.is_file() || !is_nifti_path(&overlay_path) {
         return Err(format!(
             "register_overlay_volume: not a NIfTI file: {}",
-            overlay_path.display()
+            shown_path(&overlay_path)
         ));
     }
     let header = read_nifti_header(&overlay_path).ok_or_else(|| {
         format!(
             "register_overlay_volume: unreadable NIfTI {}",
-            overlay_path.display()
+            shown_path(&overlay_path)
         )
     })?;
     let dataset_root = dataset_root(handle);
@@ -2418,8 +2419,8 @@ pub fn read_bundle(path: &FsPath) -> Result<Value, String> {
         "manifest": manifest,
         "view": start_view,
         "views": views,
-        "bundlePath": root.display().to_string(),
-        "dataDir": root.join("data").display().to_string(),
+        "bundlePath": shown_path(&root),
+        "dataDir": shown_path(&root.join("data")),
         "verification": verification,
         "allVerified": all_verified,
     }))
@@ -2508,7 +2509,7 @@ pub fn read_document(path: &FsPath) -> Result<Value, String> {
     let not_a_document = || {
         format!(
             "read_document: {} is not a NiiVue document",
-            canonical.display()
+            shown_path(&canonical)
         )
     };
     // NiiVue writes JSON when asked, CBOR otherwise; JSON starts with `{`.
@@ -3052,7 +3053,7 @@ async fn volume_metadata(
             json!({
                 "kind": "json",
                 "name": path.file_name().and_then(|name| name.to_str()).unwrap_or("sidecar.json"),
-                "path": path.display().to_string(),
+                "path": shown_path(path),
                 "metadata": metadata
             })
         })
@@ -3068,7 +3069,7 @@ async fn volume_metadata(
         "dtype": volume.dtype,
         "derivedFrom": volume.derived_from,
         "derivation": volume.derivation,
-        "sourcePath": volume.source_path.as_ref().map(|path| path.display().to_string()),
+        "sourcePath": volume.source_path.as_deref().map(shown_path),
         "sidecars": sidecars
     })))
 }
@@ -3521,7 +3522,7 @@ fn review_state(volumes: &[VolumeEntry], root: Option<&FsPath>, view: &Value) ->
         "neurovue": env!("CARGO_PKG_VERSION"),
         "savedAt": iso8601_utc_now(),
         "dataset": {
-            "root": root.map(|path| path.display().to_string()),
+            "root": root.map(shown_path),
             "name": bids.as_ref().and_then(|info| info.name.clone()),
             "bidsVersion": bids.as_ref().and_then(|info| info.bids_version.clone()),
             "datasetDoi": bids.as_ref().and_then(|info| info.dataset_doi.clone()),
@@ -3596,8 +3597,8 @@ pub(crate) fn volume_source_path(handle: &ServerHandle, id: &str) -> Option<Stri
     lock_recover(&handle.volumes)
         .iter()
         .find(|volume| volume.id == id)
-        .and_then(|volume| volume.source_path.as_ref())
-        .map(|path| path.display().to_string())
+        .and_then(|volume| volume.source_path.as_deref())
+        .map(shown_path)
 }
 
 /// The ids of the handle's volumes, in order.
