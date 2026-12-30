@@ -1,8 +1,8 @@
 name: Build
 
 # Builds the NeuroVue desktop app on macOS, Linux and Windows and runs its
-# lint, typecheck and Rust tests. Unsigned: this proves every platform builds; signing
-# and release uploads come later.
+# lint, typecheck and Rust tests. Unsigned: this proves every platform builds.
+# release-windows.yml signs the Windows installers.
 
 on:
   workflow_dispatch:

@@ -149,6 +149,29 @@ NSIS .exe), and runs lint, typecheck and the Rust tests. It runs on pushes and
 PRs to `main` and can also be run manually. Download the installers from the run's
 artifacts.
 
+### Signed Windows build
+
+The `Release (Windows)` workflow (`.github/workflows/release-windows.yml`) runs
+for `v*` tags, or manually. It signs the app, the sidecars and both installers
+with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)
+and uploads them as `neurovue-Windows-signed`. GitHub signs in to Azure with
+OIDC, so there is no stored password or key. It skips until this is set up:
+
+- A `windows-signing` GitHub environment, limited to `main` and `v*` tags.
+- An Entra app registration with a federated credential for that environment
+  (subject `repo:cdrake/neurovue:environment:windows-signing`) and the Artifact
+  Signing Certificate Profile Signer role.
+- Environment secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+  `AZURE_SUBSCRIPTION_ID`.
+- Repository variables `AZURE_SIGNING_ENDPOINT` (such as
+  `https://eus.codesigning.azure.net`, for the account's region),
+  `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
+
+To sign on your own Windows machine, install the Azure CLI, PowerShell 7 and the
+Windows 11 SDK, run `az login` with an account that has the same role, set the
+three `AZURE_SIGNING_*` variables, then run
+`bunx tauri build --config src-tauri/tauri.windows-sign.conf.json`.
+
 There is no AppImage (`src-tauri/tauri.linux.conf.json`): linuxdeploy can't
 bundle the bun-compiled `neurovue-mcp` sidecar, since `ldd` fails on it.
 
