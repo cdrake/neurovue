@@ -35,6 +35,9 @@ const OFFER_EVENT: &str = "neurovue-send-offered";
 /// Tells the launch window an offer it was asked about is gone (answered,
 /// timed out, or the sender gave up).
 const OFFER_CLOSED_EVENT: &str = "neurovue-send-offer-closed";
+/// Tells it an accepted file never arrived: the sender didn't confirm the
+/// code, or its upload failed.
+const LOST_EVENT: &str = "neurovue-send-lost";
 const OFFER_TIMEOUT: Duration = Duration::from_secs(120);
 /// For a request's head, and an offer's body: both arrive at once from a
 /// real sender, so a slow one is holding the connection open.
@@ -81,6 +84,7 @@ struct Pending {
 }
 
 struct Upload {
+    offer: String,
     name: String,
     size: u64,
     expires: Instant,
@@ -96,6 +100,16 @@ pub(crate) struct Receiver {
     /// Listening now; replacing it stops the one before.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     listening: Mutex<Option<crate::tls::Listener>>,
+}
+
+impl Receiver {
+    fn report_lost(&self, offer: &str) {
+        let _ = self.app.emit_to(
+            EventTarget::webview_window(crate::MAIN_WINDOW),
+            LOST_EVENT,
+            offer,
+        );
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -197,18 +211,19 @@ pub(crate) fn live_port(app: &tauri::AppHandle) -> Option<u16> {
         .map(|listener| listener.port)
 }
 
-/// The page's answer to the offer it was shown.
+/// The page's answer to the offer it was shown; false if that offer is gone.
 #[tauri::command]
-pub(crate) fn answer_send_offer(app: tauri::AppHandle, id: String, accept: bool) {
+pub(crate) fn answer_send_offer(app: tauri::AppHandle, id: String, accept: bool) -> bool {
     let Some(receiver) = app.try_state::<Arc<Receiver>>() else {
-        return;
+        return false;
     };
     let mut pending = lock(&receiver.pending);
     if pending.as_ref().is_some_and(|offer| offer.id == id) {
         if let Some(offer) = pending.take() {
-            let _ = offer.answer.send(accept);
+            return offer.answer.send(accept).is_ok();
         }
     }
+    false
 }
 
 /// Clears the offer and closes its prompt however the request ends,
@@ -230,6 +245,22 @@ impl Drop for OfferGuard<'_> {
             OFFER_CLOSED_EVENT,
             &self.id,
         );
+    }
+}
+
+/// Reports an accepted offer's file as lost unless it `arrived`, however the
+/// upload ends, including the sender hanging up partway.
+struct UploadGuard<'a> {
+    receiver: &'a Receiver,
+    offer: String,
+    arrived: bool,
+}
+
+impl Drop for UploadGuard<'_> {
+    fn drop(&mut self) {
+        if !self.arrived {
+            self.receiver.report_lost(&self.offer);
+        }
     }
 }
 
@@ -267,7 +298,7 @@ async fn offer(
             EventTarget::webview_window(crate::MAIN_WINDOW),
             OFFER_EVENT,
             OfferEvent {
-                id,
+                id: id.clone(),
                 name: name.clone(),
                 from: request.from.chars().take(80).collect(),
                 size: request.size,
@@ -289,11 +320,21 @@ async fn offer(
     uploads.insert(
         token.clone(),
         Upload {
+            offer: id.clone(),
             name,
             size: request.size,
             expires: now + UPLOAD_WAIT,
         },
     );
+    drop(uploads);
+    let waiting = receiver.clone();
+    let unused = token.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(UPLOAD_WAIT).await;
+        if lock(&waiting.uploads).remove(&unused).is_some() {
+            waiting.report_lost(&id);
+        }
+    });
     Ok(Json(json!({ "token": token })))
 }
 
@@ -302,10 +343,17 @@ async fn upload(
     Path(token): Path<String>,
     body: Body,
 ) -> StatusCode {
-    let found = lock(&receiver.uploads).remove(&token);
-    let Some(upload) = found.filter(|upload| upload.expires > Instant::now()) else {
+    let Some(upload) = lock(&receiver.uploads).remove(&token) else {
         return StatusCode::NOT_FOUND;
     };
+    let mut guard = UploadGuard {
+        receiver: &receiver,
+        offer: upload.offer,
+        arrived: false,
+    };
+    if upload.expires <= Instant::now() {
+        return StatusCode::NOT_FOUND;
+    }
     let _background = crate::background::BackgroundTask::begin("Receive");
     if let Err(error) = tokio::fs::create_dir_all(&receiver.inbox).await {
         eprintln!("NeuroVue receive: inbox: {error}");
@@ -325,6 +373,7 @@ async fn upload(
         let _ = tokio::fs::remove_file(&part).await;
         return StatusCode::INTERNAL_SERVER_ERROR;
     }
+    guard.arrived = true;
     crate::opened::receive_paths(&receiver.app, vec![dest.to_string_lossy().into_owned()]);
     StatusCode::OK
 }
