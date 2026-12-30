@@ -21,6 +21,9 @@ default = ["terminal", "pipelines", "agents"]
 terminal = ["dep:portable-pty"]
 pipelines = []
 agents = []
+# The agent server inside the app, on QuickJS, in place of the Bun sidecar
+# (src/mcp_embedded.rs). Needs scripts/build-mcp-embedded.sh first.
+agents-embedded = ["agents", "dep:rquickjs", "axum/ws"]
 cli = []
 
 [[bin]]
@@ -67,6 +70,8 @@ tokio = { version = "1", features = ["test-util"] }
 # spawning subprocesses, so its dependency is excluded from mobile builds.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 portable-pty = { version = "0.8", optional = true }
+# `parallel` lets the engine live on a tokio runtime.
+rquickjs = { version = "0.15", features = ["futures", "parallel"], optional = true }
 
 # Native share sheet (src/share.rs) — Apple platforms. macOS uses AppKit's
 # NSSharingService; iOS uses UIKit's UIActivityViewController.

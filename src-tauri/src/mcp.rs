@@ -9,9 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+#[cfg(not(feature = "agents-embedded"))]
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::Mutex;
+#[cfg(not(feature = "agents-embedded"))]
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, MenuItemKind};
 use tauri::utils::config::BackgroundThrottlingPolicy;
@@ -21,11 +23,25 @@ pub(crate) const MENU_ALLOW_AGENTS: &str = "mcp-allow-agents";
 pub(crate) const MENU_AGENT_FOLDERS: &str = "mcp-agent-folders";
 const STATUS_EVENT: &str = "neurovue-mcp";
 // Dev builds take the next port, so one can run beside the installed app.
-const DEFAULT_PORT: u16 = if cfg!(debug_assertions) { 4243 } else { 4242 };
+// The embedded server's test build stays clear of both.
+const DEFAULT_PORT: u16 = if cfg!(feature = "agents-embedded") {
+    4262
+} else if cfg!(debug_assertions) {
+    4243
+} else {
+    4242
+};
 // When the preferred port is taken, try the next ones (4242 → 4251).
 const PORT_ATTEMPTS: u16 = 10;
 // The sidecar's exit code for "port in use" (mcp-server/main.ts).
+#[cfg(not(feature = "agents-embedded"))]
 const EXIT_PORT_BUSY: i32 = 98;
+
+/// The running server: the sidecar, or the thread it runs on in the app.
+#[cfg(not(feature = "agents-embedded"))]
+type Running = Child;
+#[cfg(feature = "agents-embedded")]
+type Running = crate::mcp_embedded::Server;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +56,7 @@ pub(crate) struct McpStatus {
 
 #[derive(Default)]
 pub(crate) struct McpState {
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Running>>,
     error: Mutex<Option<String>>,
     /// Counts starts, so a watcher left from an earlier start stands down.
     generation: AtomicU64,
@@ -169,9 +185,45 @@ fn start<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Starts the server in the app on the first free port from `port`.
+#[cfg(feature = "agents-embedded")]
+fn spawn<R: Runtime>(app: &AppHandle<R>, server: &mut Option<Running>, port: u16) {
+    let state = app.state::<McpState>();
+    let started = (port..port.saturating_add(PORT_ATTEMPTS))
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        .ok_or_else(|| format!("no free port for the agent server from {port} up"))
+        .and_then(|listener| {
+            let bound = listener.local_addr().map_err(|error| error.to_string())?;
+            state.port.store(bound.port(), Ordering::SeqCst);
+            let config = crate::mcp_embedded::Config {
+                version: app.package_info().version.to_string(),
+                roots: allowed_roots(app)
+                    .iter()
+                    .map(|root| root.display().to_string())
+                    .collect(),
+                pipelines: cfg!(feature = "pipelines"),
+            };
+            crate::mcp_embedded::start(listener, config).map_err(|error| error.to_string())
+        });
+    let error = match started {
+        Ok(running) => {
+            *server = Some(running);
+            None
+        }
+        Err(error) => {
+            eprintln!("NeuroVue: {error}");
+            Some(error)
+        }
+    };
+    if let Ok(mut slot) = state.error.lock() {
+        *slot = error;
+    };
+}
+
 /// Starts the sidecar on `port`; the caller holds the child lock, so a
 /// concurrent `stop` sees (and kills) whatever this starts.
-fn spawn<R: Runtime>(app: &AppHandle<R>, child: &mut Option<Child>, port: u16) {
+#[cfg(not(feature = "agents-embedded"))]
+fn spawn<R: Runtime>(app: &AppHandle<R>, child: &mut Option<Running>, port: u16) {
     let state = app.state::<McpState>();
     state.port.store(port, Ordering::SeqCst);
     let roots = std::env::join_paths(allowed_roots(app)).unwrap_or_default();
@@ -221,6 +273,7 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, child: &mut Option<Child>, port: u16) {
 
 /// Notices the server exiting on its own (its port taken, a crash) and tells
 /// every window, which then stops trying to reach it.
+#[cfg(not(feature = "agents-embedded"))]
 fn watch<R: Runtime>(app: AppHandle<R>, generation: u64, port: u16) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -269,6 +322,10 @@ pub(crate) fn stop<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<McpState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut child) = state.child.lock() {
+        // Dropping the server in the app stops it.
+        #[cfg(feature = "agents-embedded")]
+        drop(child.take());
+        #[cfg(not(feature = "agents-embedded"))]
         if let Some(mut process) = child.take() {
             let _ = process.kill();
             let _ = process.wait();
