@@ -1,0 +1,61 @@
+name: Microsoft Store package
+
+# Builds the .msix to upload in Partner Center (scripts/build-msix.cjs) and keeps
+# it as an artifact; nothing is published. Unsigned: the Store signs it. The
+# variables come from the app's Product identity page there; without them the
+# package only suits a test. A PR runs it only when it changes the packaging.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/store-windows.yml
+      - scripts/build-msix.cjs
+      - src-tauri/msix/**
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    name: Package
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - name: Build and pack
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_NAME }}
+        run: node scripts/build-msix.cjs
+      # Registered from its unpacked files, which Developer Mode allows for any
+      # identity, so this also covers a package made for the Store.
+      - name: Start it as a package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key AllowDevelopmentWithoutDevLicense 1 -Type DWord
+          $manifest = Resolve-Path src-tauri\target\release\msix\AppxManifest.xml
+          Add-AppxPackage -Register $manifest
+          $name = ([xml](Get-Content $manifest)).Package.Identity.Name
+          $family = (Get-AppxPackage $name).PackageFamilyName
+          Start-Process "shell:AppsFolder\$family!NeuroVue"
+          Start-Sleep 20
+          Get-Process | Where-Object Name -Match 'neurovue|msedgewebview2|conhost' |
+            Format-Table Name, Id, MainWindowTitle, Path
+          if (-not (Get-Process neurovue -ErrorAction SilentlyContinue)) {
+            throw 'NeuroVue did not stay open'
+          }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: neurovue-Windows-store
+          path: src-tauri/target/release/bundle/msix/*.msix
+          if-no-files-found: error
