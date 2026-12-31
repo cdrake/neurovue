@@ -1,6 +1,6 @@
 # Repacks the .deb of the store edition (no terminal or Pipelines: strict
 # confinement hides the host's shell and tools). release-linux.yml builds that
-# .deb to dist-pkg/neurovue.deb first.
+# .deb to dist-pkg/snap/neurovue.deb first.
 name: neurovue
 title: NeuroVue
 adopt-info: neurovue
@@ -52,11 +52,11 @@ apps:
 parts:
   neurovue:
     plugin: dump
-    source: dist-pkg/neurovue.deb
+    source: dist-pkg/snap/neurovue.deb
     source-type: deb
     override-pull: |
       craftctl default
-      craftctl set version="$(dpkg-deb -f "$CRAFT_PROJECT_DIR/dist-pkg/neurovue.deb" Version)"
+      craftctl set version="$(dpkg-deb -f "$CRAFT_PROJECT_DIR/dist-pkg/snap/neurovue.deb" Version)"
     # snapd doesn't install MIME types or thumbnailers.
     prime:
       - -usr/share/mime
