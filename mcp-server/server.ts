@@ -331,7 +331,9 @@ export function serverOptions({ version, roots, pipelines, sleep }: Settings) {
       'them; filter_dataset narrows the dataset pane to some of them, zoom_dataset zooms its ' +
       'thumbnails, and set_window_mode switches between that dataset view and Express, the ' +
       `viewer alone. Paths must be inside ${
-        roots.length ? roots.join(', ') : 'the folders the person allows'
+        roots.length
+          ? roots.join(', ')
+          : 'a folder the person adds in View > Agent Folders (none yet)'
       }. ` +
       'load_volume, add_overlay and load_mesh only reach the URLs NeuroVue itself serves, not the ' +
       'internet or the disk, and what they add is dropped when NeuroVue reloads the viewer (on ' +

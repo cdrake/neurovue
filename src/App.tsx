@@ -3095,8 +3095,8 @@ export function App(): JSX.Element {
                 <h2>App Store edition</h2>
                 <p>
                   This edition runs in Apple's app sandbox, so it leaves out the
-                  Python terminal, pipelines and AI agent connections. NeuroVue
-                  opens only the files and folders you choose.
+                  Python terminal and pipelines. NeuroVue and the AI agents you
+                  allow open only the files and folders you choose.
                 </p>
               </div>
             ) : null}
@@ -3531,6 +3531,7 @@ export function App(): JSX.Element {
       <AgentSetupHelp
         open={isAgentSetupOpen}
         onClose={() => setIsAgentSetupOpen(false)}
+        pickedFoldersOnly={isAppStoreEdition}
         status={agent.status}
       />
       <Acknowledgements

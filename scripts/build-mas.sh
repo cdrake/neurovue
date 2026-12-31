@@ -18,12 +18,20 @@ work=$(mktemp -d)
 # Quick Look extensions sign with the identity in beforeBuildCommand; the app
 # itself is signed below, not by Tauri.
 cd "$root"
-# No agent server yet: it is still to be checked in the sandbox on a Mac.
-bunx tauri build --target "$target" --bundles app --no-sign --config '{
-  "build": {"beforeBuildCommand": "bun run ensure-niimath && bun run build-quicklook && bun run build"}
-}' -- --no-default-features
+bunx tauri build --target "$target" --bundles app --no-sign \
+  -- --no-default-features --features agents
 
 app="$root/src-tauri/target/$target/release/bundle/macos/NeuroVue.app"
+# The system ICU is a non-public API, and App Review rejects a program that links
+# it (2.5.1), as the agent server did when it was built with Bun.
+find "$app/Contents" -type f -perm -u+x >"$work/programs"
+while IFS= read -r program; do
+  if otool -L "$program" | grep -q 'libicu'; then
+    echo "$program links the system ICU, which App Review rejects" >&2
+    exit 1
+  fi
+done <"$work/programs"
+
 # Embeds the PROFILE_DIR profile for the bundle's id and prints the
 # entitlements to sign it with: a distribution signature must carry the
 # profile's app and team ids.

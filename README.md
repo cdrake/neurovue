@@ -333,9 +333,11 @@ NiiVue repo maintains, plus NeuroVue's own:
 | `list_pipelines`, `run_pipeline`, `pipeline_status` | Desktop only: list the NeuroFlow pipelines this window can run, run one on the selected (or every filtered) volume in the visible Pipelines view, and follow it; masks and label maps load as overlays |
 
 Agents open files by path, with no file picker, but only inside the allowed
-data roots: the home folder unless `roots` in `mcp.json` (next to the on/off
-setting, in `~/Library/Application Support/org.neurovue.app/` on macOS) lists
-others, e.g. `{"enabled": true, "roots": ["/Volumes/data"]}`. The app resolves
+data roots. That is the home folder unless View → Agent Folders… adds others,
+saved as `roots` in `mcp.json` (next to the on/off setting, in
+`~/Library/Application Support/org.neurovue.app/` on macOS), e.g.
+`{"enabled": true, "roots": ["/Volumes/data"]}`. The Mac App Store edition has no
+default: agents open nothing until a folder is added there. The app resolves
 each path through symlinks and refuses anything outside a root. It reads
 `roots` on every call; toggle Allow AI Agents to update the folders the server
 names to agents.

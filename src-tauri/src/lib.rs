@@ -12,7 +12,7 @@ mod ctrl_w;
 mod dataset;
 pub mod headless;
 #[cfg(desktop)]
-// Without `agents` (Mac App Store) the agent server never starts; the status
+// Without `agents` the agent server never starts; the status
 // and window commands stay for the UI and file drops.
 #[cfg_attr(not(feature = "agents"), allow(dead_code))]
 mod mcp;
