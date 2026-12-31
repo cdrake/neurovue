@@ -84,6 +84,8 @@ attaching a client.
     dataset, adding an overlay or loading meshes.
   - NeuroVue makes a new viewer whenever the dataset or its layers change, so
     the hook sends each core call to the viewer shown at the time.
+  - `save` opens the save dialog, because the Mac webview drops downloads. It
+    answers with the path, or says the dialog is still open after 10 s.
 - **The Rust host (`src-tauri/src/mcp.rs`)**:
   - Starts and stops the server, and saves the on/off setting in `mcp.json`.
   - `open_window` opens a new window that connects as a new tab, and

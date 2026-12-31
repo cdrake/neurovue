@@ -14,6 +14,7 @@ import {
   type SurfaceLayer,
 } from '../domain/meshes'
 import { setPointLabels } from '../domain/pointLabels'
+import { saveFile } from '../domain/saveFile'
 import { stageControlSurface } from '../domain/stageControlSurface'
 import { safeDecodeURIComponent } from '../domain/volumeFacets'
 import type { VolumeFilterValues } from './useVolumeFilters'
@@ -205,6 +206,18 @@ export function useAgentClient(options: {
             () => shownIn('meshes'),
             () => optionsRef.current.actions,
           ),
+          save: (params) =>
+            saveWhereAsked(
+              () => current().save(params),
+              ({ name, blob }) =>
+                blob.arrayBuffer().then((bytes) =>
+                  saveFile({
+                    title: 'Save for the agent',
+                    fileName: name,
+                    data: new Uint8Array(bytes),
+                  }),
+                ),
+            ),
           // Core load_document fetches a URL into NiiVue alone. A saved
           // document is a file on this computer, so it opens as a dataset.
           load_document: async (params) => {
@@ -384,8 +397,75 @@ function documentPath(url: unknown): string {
   }
   throw new Error(
     'NeuroVue opens documents from this computer: pass the absolute path of the .nvd file. ' +
-      'save puts documents in the Downloads folder.',
+      'save answers with the path it wrote.',
   )
+}
+
+let isAskingWhere = false
+
+/**
+ * Core save clicks a download link, which the Mac webview drops without an
+ * error, and answers "saved" regardless. This takes the file from that link
+ * and gives it to `ask`, the save dialog, which resolves to the path written
+ * or null. The server gives a call 15 s, so a slower person gets `waiting`.
+ * One at a time: macOS loses dialogs that pile up on a window.
+ */
+export async function saveWhereAsked(
+  save: () => unknown,
+  ask: (file: { name: string; blob: Blob }) => Promise<string | null>,
+  waitMs = 10_000,
+): Promise<Record<string, unknown>> {
+  if (isAskingWhere)
+    throw new Error(
+      'A save dialog is already open in NeuroVue; the person has to answer it first.',
+    )
+  const { createObjectURL } = URL
+  const blobs = new Map<string, Blob>()
+  let file: { name: string; blob: Blob } | undefined
+  URL.createObjectURL = (object: Blob) => {
+    const url = createObjectURL.call(URL, object)
+    blobs.set(url, object)
+    return url
+  }
+  const take = (event: Event) => {
+    const { href, download } = event.target as HTMLAnchorElement
+    const blob = blobs.get(href)
+    if (!blob || !download) return
+    event.preventDefault()
+    file = { name: download, blob }
+  }
+  document.addEventListener('click', take, true)
+  let result: Record<string, unknown>
+  try {
+    result = (await save()) as Record<string, unknown>
+  } finally {
+    document.removeEventListener('click', take, true)
+    URL.createObjectURL = createObjectURL
+  }
+  if (!file) throw new Error('NiiVue had nothing to save.')
+  isAskingWhere = true
+  const asked = ask(file).finally(() => {
+    isAskingWhere = false
+  })
+  let timer: number | undefined
+  const path = await Promise.race([
+    asked,
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, waitMs)
+    }),
+  ])
+  clearTimeout(timer)
+  if (path === undefined) {
+    asked.catch((error) => console.error('save failed:', error))
+    return {
+      ...result,
+      saved: false,
+      waiting:
+        'The save dialog is open in NeuroVue; the file is written once the person picks where.',
+    }
+  }
+  if (path === null) throw new Error('The person cancelled the save.')
+  return { ...result, path }
 }
 
 /** What this file reads of the viewer. */

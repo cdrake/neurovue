@@ -348,7 +348,8 @@ export function serverOptions({ version, roots, pipelines, sleep }: Settings) {
           "SynthStrip) on the selected or listed volumes in the window's Pipelines view, where the " +
           'person watches; their masks and label maps load as overlays. '
         : '') +
-      'set_instances is unrelated to windows: it ' +
+      'save is not a download here: NeuroVue asks the person where to put the file, and the answer ' +
+      'has its path. set_instances is unrelated to windows: it ' +
       'draws copies of a volume inside one viewer.',
   }
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { coreHandlers, pickIndex } from '@niivue/nv-mcp/browser'
 import type { MeshLayer, SurfaceLayer } from '../domain/meshes'
-import { fetchLayer, ownMeshHandlers } from './useAgentClient'
+import { fetchLayer, ownMeshHandlers, saveWhereAsked } from './useAgentClient'
 
 const url = 'http://127.0.0.1/map.mgh'
 const realFetch = globalThis.fetch
@@ -120,4 +120,47 @@ test('a list of labels is kept as one layer, even a list of one', async () => {
   expect((layer.file as File[]).map(({ name }) => name)).toEqual([
     'lh.BA1.label',
   ])
+})
+
+test('save answers with where the file went, and never "saved" when it went nowhere', async () => {
+  const page = new EventTarget()
+  const realDocument = globalThis.document
+  globalThis.document = page as never
+  const { createObjectURL } = URL
+  // What NiiVue does: click a link to a blob, then answer.
+  const save = async () => {
+    const href = URL.createObjectURL(new Blob(['png']))
+    const click = new Event('click', { cancelable: true })
+    Object.defineProperty(click, 'target', {
+      value: { href, download: 'a.png' },
+    })
+    page.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    URL.revokeObjectURL(href)
+    return { saved: 'bitmap' }
+  }
+  try {
+    const written = await saveWhereAsked(
+      save,
+      async ({ name, blob }) => `/picked/${name}:${await blob.text()}`,
+    )
+    expect(written).toEqual({ saved: 'bitmap', path: '/picked/a.png:png' })
+    await expect(saveWhereAsked(save, async () => null)).rejects.toThrow(
+      'cancelled',
+    )
+    await expect(
+      saveWhereAsked(
+        async () => ({ saved: 'bitmap' }),
+        async () => '/x',
+      ),
+    ).rejects.toThrow('nothing to save')
+    const slow = await saveWhereAsked(save, () => new Promise(() => {}), 1)
+    expect(slow.saved).toBe(false)
+    await expect(saveWhereAsked(save, async () => '/x')).rejects.toThrow(
+      'already open',
+    )
+    expect(URL.createObjectURL).toBe(createObjectURL)
+  } finally {
+    globalThis.document = realDocument
+  }
 })
