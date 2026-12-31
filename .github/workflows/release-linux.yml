@@ -208,9 +208,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: neurovue-snap
-      # To candidate, not stable: a person checks it on a real GPU, then promotes it.
+      # To edge, not stable: a person checks it on a real GPU, then promotes it.
       - run: |
           sudo snap install snapcraft --classic
-          snapcraft upload --release=candidate neurovue.snap
+          snapcraft upload --release=edge neurovue.snap
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}

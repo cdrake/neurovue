@@ -173,13 +173,14 @@ sudo wget -P /etc/apt/sources.list.d https://github.com/cdrake/neurovue/releases
 sudo apt update && sudo apt install neurovue
 ```
 
-or `sudo snap install neurovue`. The snap leaves out the terminal and Pipelines,
+or `sudo snap install neurovue` (`--edge` for releases not yet promoted to
+stable). The snap leaves out the terminal and Pipelines,
 which its sandbox can't run, and doesn't register `.nvb` files with the desktop.
 
 The `Linux packages` workflow (`.github/workflows/release-linux.yml`) builds and
 installs both, and publishes them for `v*` tags. The apt repository is the assets
 of the `apt` release (`scripts/apt-repo.sh`), so don't delete that release. The
-snap goes to the `candidate` channel; after checking it on a real GPU, promote it
+snap goes to the `edge` channel; after checking it on a real GPU, promote it
 to stable with `snapcraft release neurovue <revision> stable`. Each publish step
 skips until it is set up. Both need an environment that only `v*` tags may use:
 
@@ -205,7 +206,7 @@ For snap, on Linux with `snapcraft` installed:
 
 ```sh
 snapcraft login && snapcraft register neurovue
-snapcraft export-login --snaps neurovue --channels candidate \
+snapcraft export-login --snaps neurovue --channels edge \
   --acls package_access,package_push,package_release - |
   gh secret set SNAPCRAFT_STORE_CREDENTIALS --env linux-release
 gh variable set PUBLISH_SNAP --body true
