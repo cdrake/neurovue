@@ -123,7 +123,7 @@ jobs:
       - name: Install and start
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb dbus-x11 imagemagick
+          sudo apt-get install -y xvfb dbus-user-session imagemagick
           sudo snap install --dangerous neurovue.snap
           snap connections neurovue
           cat /var/lib/snapd/desktop/applications/neurovue_*.desktop
@@ -135,8 +135,14 @@ jobs:
           sudo ss -ltnp | grep neurovue
           timeout 20 neurovue
           EOF
+          # snapd starts apps through the user's systemd, which a private D-Bus session lacks.
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$UID.service"
+          export XDG_RUNTIME_DIR=/run/user/$UID
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          systemctl --user start dbus.socket
           status=0
-          dbus-run-session -- xvfb-run -s '-screen 0 1480x940x24' bash -e start.sh || status=$?
+          xvfb-run -s '-screen 0 1480x940x24' bash -e start.sh || status=$?
           cat app.log
           sudo journalctl -k --no-pager | grep -E 'DENIED.*neurovue' | sort -u | head -40 || true
           exit $status
