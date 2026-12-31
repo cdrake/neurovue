@@ -1114,7 +1114,20 @@ pub fn run() {
             // live in the app's local data dir rather than the OS temp dir,
             // which macOS purges. Set before the server spawns: discovery
             // restores working derivatives from there.
-            match app.path().app_local_data_dir() {
+            let data_dir = app.path().app_local_data_dir();
+            // A snap's own data dir is copied and renamed at each update, which
+            // duplicates user work and breaks saved paths. The name check is for
+            // a NeuroVue started from another snap's terminal.
+            #[cfg(target_os = "linux")]
+            let data_dir = match std::env::var_os("SNAP_USER_COMMON") {
+                Some(dir)
+                    if std::env::var_os("SNAP_NAME").is_some_and(|name| name == "neurovue") =>
+                {
+                    Ok(dir.into())
+                }
+                _ => data_dir,
+            };
+            match data_dir {
                 Ok(dir) => volumetric_server::init_data_root(dir),
                 Err(error) => eprintln!(
                     "NeuroVue: no app data dir ({error}); keeping user work in the temp cache"

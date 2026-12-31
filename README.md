@@ -164,6 +164,53 @@ on Linux (.deb, .rpm) and Windows (.msi, NSIS .exe), and runs lint, typecheck
 and the Rust tests. It runs on pushes and PRs to `main` and can also be run
 manually. Download the installers from the run's artifacts.
 
+### apt and snap
+
+People install NeuroVue on x86_64 Ubuntu 22.04+ or Debian 12+ with:
+
+```sh
+sudo wget -P /etc/apt/sources.list.d https://github.com/cdrake/neurovue/releases/download/apt/neurovue.sources
+sudo apt update && sudo apt install neurovue
+```
+
+or `sudo snap install neurovue`. The snap leaves out the terminal and Pipelines,
+which its sandbox can't run, and doesn't register `.nvb` files with the desktop.
+
+The `Linux packages` workflow (`.github/workflows/release-linux.yml`) builds and
+installs both, and publishes them for `v*` tags. The apt repository is the assets
+of the `apt` release (`scripts/apt-repo.sh`), so don't delete that release. The
+snap goes to the `candidate` channel; after checking it on a real GPU, promote it
+to stable with `snapcraft release neurovue <revision> stable`. Each publish step
+skips until it is set up. Both need an environment that only `v*` tags may use:
+
+```sh
+gh api -X PUT repos/cdrake/neurovue/environments/linux-release \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api repos/cdrake/neurovue/environments/linux-release/deployment-branch-policies \
+  -f name='v*' -f type=tag
+```
+
+For apt, make the signing key, and keep a backup: installed copies trust only it.
+
+```sh
+export GNUPGHOME=$(mktemp -d)   # a keyring with nothing else in it
+gpg --batch --passphrase '' --quick-gen-key 'NeuroVue apt repository' rsa4096 sign never
+gpg --armor --export-secret-keys > ~/neurovue-apt-key.asc   # then into a password manager
+gh secret set APT_SIGNING_KEY --env linux-release < ~/neurovue-apt-key.asc
+gh variable set PUBLISH_APT --body true
+```
+
+For snap, on Linux with `snapcraft` installed:
+
+```sh
+snapcraft login && snapcraft register neurovue
+snapcraft export-login --snaps neurovue --channels candidate \
+  --acls package_access,package_push,package_release - |
+  gh secret set SNAPCRAFT_STORE_CREDENTIALS --env linux-release
+gh variable set PUBLISH_SNAP --body true
+```
+
 ### Signed Windows build
 
 The `Release (Windows)` workflow (`.github/workflows/release-windows.yml`) runs

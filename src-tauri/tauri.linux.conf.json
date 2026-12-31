@@ -1,6 +1,9 @@
 {
   "bundle": {
     "targets": ["deb", "rpm"],
+    "publisher": "Christopher Drake",
+    "homepage": "https://github.com/cdrake/neurovue",
+    "longDescription": "Shows NIfTI, FreeSurfer, NRRD, AFNI and DICOM volumes, surfaces and overlays.",
     "fileAssociations": [
       {
         "ext": ["nvb"],
