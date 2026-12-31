@@ -1,0 +1,216 @@
+name: Linux packages
+
+# Builds the apt repository and the snap, installs both and starts the app. A
+# v* tag also publishes them, each once its variable is set (README, "apt and
+# snap"). A PR runs this only when it changes the packaging.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-linux.yml
+      - scripts/apt-repo.sh
+      - snap/**
+      - src-tauri/linux/**
+      - src-tauri/tauri.linux.conf.json
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-22.04 # its glibc is the oldest the packages support
+    permissions:
+      contents: read
+    steps:
+      # Actions are pinned to commits, and there is no build cache, because
+      # what this builds is signed and published.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev patchelf
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - run: bun install --frozen-lockfile
+      - name: Build the full app and the store edition
+        run: |
+          mkdir -p dist-pkg/apt dist-pkg/snap
+          bunx tauri build --bundles deb
+          mv src-tauri/target/release/bundle/deb/*.deb dist-pkg/apt/
+          # The features scripts/build-msix.cjs keeps.
+          bunx tauri build --bundles deb -- --no-default-features --features agents
+          mv src-tauri/target/release/bundle/deb/*.deb dist-pkg/snap/neurovue.deb
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-debs
+          path: dist-pkg
+          if-no-files-found: error
+
+  test-apt:
+    name: Install with apt (${{ matrix.image }})
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'debian:12']
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-debs
+          path: dist-pkg
+      - name: Make the repository with a throwaway key
+        run: |
+          apt-get update
+          apt-get install -y apt-utils gnupg python3
+          gpg --batch --passphrase '' --quick-gen-key 'NeuroVue test' rsa3072 sign never
+          APT_REPO_URL=http://127.0.0.1:8000/ scripts/apt-repo.sh dist-pkg/apt/*.deb repo
+      - name: Install
+        run: |
+          python3 -m http.server -d repo 8000 &
+          cp repo/neurovue.sources /etc/apt/sources.list.d/
+          sleep 2
+          apt-get update
+          apt-get install -y neurovue
+          apt-cache policy neurovue
+          dpkg -s neurovue
+          ldd /usr/bin/neurovue /usr/bin/niimath | tee libs
+          ! grep 'not found' libs
+
+  snap:
+    name: Snap
+    needs: build
+    runs-on: ubuntu-24.04 # core24's own release, so no build container
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-debs
+          path: dist-pkg
+      - name: Pack
+        run: |
+          sudo snap install snapcraft --classic
+          sudo snapcraft pack --destructive-mode --output neurovue.snap
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: neurovue-snap
+          path: neurovue.snap
+          if-no-files-found: error
+      - name: Install and start
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-user-session imagemagick
+          sudo snap install --dangerous neurovue.snap
+          snap connections neurovue
+          cat /var/lib/snapd/desktop/applications/neurovue_*.desktop
+          cat > start.sh <<'EOF'
+          neurovue > app.log 2>&1 &
+          sleep 30
+          import -window root screen.png
+          # The local data server is up, and a second launch hands over and exits.
+          sudo ss -ltnp | grep neurovue
+          timeout 20 neurovue
+          EOF
+          # snapd starts apps through the user's systemd, which a private D-Bus session lacks.
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$UID.service"
+          export XDG_RUNTIME_DIR=/run/user/$UID
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          systemctl --user start dbus.socket
+          status=0
+          xvfb-run -s '-screen 0 1480x940x24' bash -e start.sh || status=$?
+          cat app.log
+          sudo journalctl -k --no-pager | grep -E 'DENIED.*neurovue' | sort -u | head -40 || true
+          exit $status
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: snap-screenshot
+          path: screen.png
+
+  publish-apt:
+    name: Publish to apt
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_APT == 'true'
+    needs: test-apt
+    runs-on: ubuntu-24.04
+    environment: linux-release # holds APT_SIGNING_KEY; only v* tags may use it
+    permissions:
+      contents: write # the apt release's assets
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-debs
+          path: dist-pkg
+      - name: Sign
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          scripts/apt-repo.sh dist-pkg/apt/*.deb repo
+      - name: Publish
+        working-directory: repo
+        run: |
+          gh release view apt >/dev/null 2>&1 ||
+            gh release create apt --prerelease --title 'apt repository' \
+              --notes 'The files apt installs NeuroVue from; setup is in the README. Download NeuroVue itself from its newest version.'
+          # The package before the index that names it, and old packages last.
+          gh release upload apt --clobber *.deb
+          gh release upload apt --clobber Packages
+          gh release upload apt --clobber InRelease neurovue.sources
+          gh release view apt --json assets -q '.assets[].name' | grep '\.deb$' |
+            grep -vxF "$(ls *.deb)" | xargs -rn1 gh release delete-asset apt -y
+      - name: Install from the published repository
+        run: |
+          sudo cp repo/neurovue.sources /etc/apt/sources.list.d/
+          sudo apt-get update
+          sudo apt-get install -y neurovue
+
+  publish-snap:
+    name: Publish to the Snap Store
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_SNAP == 'true'
+    needs: snap
+    runs-on: ubuntu-24.04
+    environment: linux-release # holds SNAPCRAFT_STORE_CREDENTIALS
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neurovue-snap
+      # To candidate, not stable: a person checks it on a real GPU, then promotes it.
+      - run: |
+          sudo snap install snapcraft --classic
+          snapcraft upload --release=candidate neurovue.snap
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}

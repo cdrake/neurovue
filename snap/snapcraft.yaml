@@ -1,0 +1,63 @@
+# Repacks the .deb of the store edition (no terminal or Pipelines: strict
+# confinement hides the host's shell and tools). release-linux.yml builds that
+# .deb to dist-pkg/snap/neurovue.deb first.
+name: neurovue
+title: NeuroVue
+adopt-info: neurovue
+summary: Viewer for brain images, surfaces and overlays
+description: |
+  NeuroVue shows NIfTI, FreeSurfer, NRRD, AFNI and DICOM volumes, surface
+  meshes and statistical overlays, with drawing, measurement and shareable
+  views. It is a research tool and is not intended for clinical diagnosis.
+
+  To open files on external drives, run:
+  sudo snap connect neurovue:removable-media
+license: BSD-2-Clause
+website: https://github.com/cdrake/neurovue
+contact: https://github.com/cdrake/neurovue/issues
+icon: src-tauri/icons/128x128@2x.png
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+# A second launch hands its file to the running app over this name.
+slots:
+  single-instance:
+    interface: dbus
+    bus: session
+    name: org.neurovue.app.SingleInstance
+plugs:
+  single-instance-plug:
+    interface: dbus
+    bus: session
+    name: org.neurovue.app.SingleInstance
+
+apps:
+  neurovue:
+    command: usr/bin/neurovue
+    desktop: usr/share/applications/NeuroVue.desktop
+    extensions: [gnome]
+    plugs:
+      - home
+      - removable-media
+      - network
+      - network-bind # the local data server
+      - network-status
+      - single-instance-plug
+    slots:
+      - single-instance
+
+parts:
+  neurovue:
+    plugin: dump
+    source: dist-pkg/snap/neurovue.deb
+    source-type: deb
+    override-pull: |
+      craftctl default
+      craftctl set version="$(dpkg-deb -f "$CRAFT_PROJECT_DIR/dist-pkg/snap/neurovue.deb" Version)"
+    # snapd doesn't install MIME types or thumbnailers.
+    prime:
+      - -usr/share/mime
+      - -usr/share/thumbnailers
