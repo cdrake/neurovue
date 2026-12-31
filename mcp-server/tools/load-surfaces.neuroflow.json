@@ -57,7 +57,7 @@
         }
       ],
       "preconditions": [
-        "Each path is inside a folder agents may open: by default the person's home folder."
+        "Each path is inside a folder agents may open: by default the person's home folder, or none in the Mac App Store edition."
       ],
       "effects": [
         "Adds to the meshes shown each time it is called; list_meshes reports them once they load."

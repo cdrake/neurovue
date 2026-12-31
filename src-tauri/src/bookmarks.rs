@@ -34,7 +34,7 @@ struct Bookmark {
     data: String,
 }
 
-fn sandboxed() -> bool {
+pub(crate) fn sandboxed() -> bool {
     std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some()
 }
 

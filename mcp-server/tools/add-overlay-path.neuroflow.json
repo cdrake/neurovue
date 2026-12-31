@@ -45,7 +45,7 @@
       ],
       "preconditions": [
         "A dataset is open in the window.",
-        "The path is inside a folder agents may open: by default the person's home folder."
+        "The path is inside a folder agents may open: by default the person's home folder, or none in the Mac App Store edition."
       ],
       "effects": [
         "Reloads the viewer with the overlay; the overlay stays across select_volume, unlike one added with add_overlay."

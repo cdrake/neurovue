@@ -74,10 +74,13 @@ function CopyButton({ text }: { text: string }): JSX.Element {
 export function AgentSetupHelp({
   open,
   onClose,
+  pickedFoldersOnly,
   status,
 }: {
   open: boolean
   onClose: () => void
+  /** The App Store edition: agents open nothing until a folder is added. */
+  pickedFoldersOnly: boolean
   status: AgentServerStatus | null
 }): JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
@@ -117,8 +120,9 @@ export function AgentSetupHelp({
         NeuroVue serves MCP at <code>{url}</code>. {serverState(status)}
       </p>
       <p className="nv-controls-hint">
-        Agents can open files in your home folder, or only in the folders you
-        choose in View → Agent Folders….
+        {pickedFoldersOnly
+          ? 'Agents can open files only in the folders you add in View → Agent Folders….'
+          : 'Agents can open files in your home folder, or only in the folders you choose in View → Agent Folders….'}
       </p>
       {agentClients(url).map((client) => (
         <section key={client.title}>

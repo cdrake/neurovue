@@ -5,7 +5,9 @@
 // the `neurovue-mcp` event.
 //
 // Agents open files only inside the allowed data roots (NeuroFlow RFC 0009
-// §5.4): the `roots` in mcp.json, or the home folder when it names none.
+// §5.4): the `roots` in mcp.json, or the home folder when it names none. In the
+// Mac App Store sandbox there is no default: agents open nothing until the person
+// adds a folder.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -47,7 +49,7 @@ pub(crate) struct McpState {
 #[derive(Default, Serialize, Deserialize)]
 struct McpPrefs {
     enabled: bool,
-    /// Folders agents may open files from; the home folder when empty.
+    /// Folders agents may open files from; the default root when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     roots: Vec<PathBuf>,
 }
@@ -83,7 +85,17 @@ pub(crate) fn allowed_roots<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
     if !roots.is_empty() {
         return roots;
     }
-    app.path().home_dir().into_iter().collect()
+    default_root(app).into_iter().collect()
+}
+
+/// The home folder. None in the Mac App Store sandbox, where that is the app's
+/// own container and only a picked folder is readable.
+fn default_root<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if crate::bookmarks::sandboxed() {
+        return None;
+    }
+    app.path().home_dir().ok()
 }
 
 fn save_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
@@ -112,8 +124,8 @@ fn status<R: Runtime>(app: &AppHandle<R>) -> McpStatus {
     let state = app.state::<McpState>();
     let preferred_port = preferred_port();
     McpStatus {
-        // A Mac App Store update keeps an `enabled` saved by a build that had
-        // agents; reporting it would connect every window to whatever is on the port.
+        // A build without agents keeps an `enabled` saved by one that had
+        // them; reporting it would connect every window to whatever is on the port.
         enabled: cfg!(feature = "agents") && is_enabled(app),
         port: match state.port.load(Ordering::SeqCst) {
             0 => preferred_port,
@@ -274,30 +286,40 @@ pub(crate) fn confirm_enable<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// View → Agent Folders…: shows the folders agents may open files from, and
-/// adds one (through the picker, which the sandbox needs) or resets to the home folder.
+/// adds one (through the picker, which the sandbox needs) or removes them all.
 pub(crate) fn edit_folders<R: Runtime>(app: &AppHandle<R>) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
     const ADD: &str = "Add Folder…";
-    // An empty list means the home folder, so "Remove All" would widen access.
-    const REMOVE_ALL: &str = "Reset to Home Folder";
+    // With a default root, an empty list widens access, so the button says so.
+    let remove_all = match default_root(app) {
+        Some(_) => "Reset to Home Folder",
+        None => "Remove All",
+    };
     let configured = !prefs(app).roots.is_empty();
     let listed: Vec<String> = allowed_roots(app)
         .iter()
         .map(|root| root.display().to_string())
         .collect();
     let default_note = if configured { "" } else { "\n\n(the default)" };
+    let (message, buttons) = if listed.is_empty() {
+        (
+            "AI agents can't open files yet. Add a folder they may open files from.".into(),
+            MessageDialogButtons::OkCancelCustom(ADD.into(), "Done".into()),
+        )
+    } else {
+        (
+            format!(
+                "AI agents may open files in:\n\n{}{default_note}",
+                listed.join("\n")
+            ),
+            MessageDialogButtons::YesNoCancelCustom(ADD.into(), remove_all.into(), "Done".into()),
+        )
+    };
     let app_handle = app.clone();
     app.dialog()
-        .message(format!(
-            "AI agents may open files in:\n\n{}{default_note}",
-            listed.join("\n")
-        ))
+        .message(message)
         .title("Agent Folders")
-        .buttons(MessageDialogButtons::YesNoCancelCustom(
-            ADD.into(),
-            REMOVE_ALL.into(),
-            "Done".into(),
-        ))
+        .buttons(buttons)
         .show_with_result(move |result| match result {
             MessageDialogResult::Custom(label) if label == ADD => {
                 let picker_app = app_handle.clone();
@@ -307,7 +329,7 @@ pub(crate) fn edit_folders<R: Runtime>(app: &AppHandle<R>) {
                     }
                 });
             }
-            MessageDialogResult::Custom(label) if label == REMOVE_ALL => {
+            MessageDialogResult::Custom(label) if label == remove_all => {
                 set_roots(&app_handle, Vec::new())
             }
             _ => {}
@@ -355,6 +377,12 @@ pub(crate) fn resolve_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf
     }
     let real = std::fs::canonicalize(path)
         .map_err(|error| format!("Couldn't open {}: {error}", path.display()))?;
+    if roots.is_empty() {
+        return Err(format!(
+            "Agents may not open {} yet: no folder is allowed. The person can add one in NeuroVue under View > Agent Folders.",
+            path.display()
+        ));
+    }
     // Component-wise, so a root /data does not admit /database.
     if roots
         .iter()
@@ -443,6 +471,8 @@ mod tests {
         assert!(resolve_in_roots(&root.join("../database/t1.nii"), &roots).is_err());
         assert!(resolve_in_roots(&PathBuf::from("data/sub/t1.nii"), &roots).is_err());
         assert!(resolve_in_roots(&root.join("missing.nii"), &roots).is_err());
+        let none = resolve_in_roots(&root.join("sub/t1.nii"), &[]).unwrap_err();
+        assert!(none.contains("View > Agent Folders"), "{none}");
         #[cfg(unix)]
         {
             let link = root.join("escape");
